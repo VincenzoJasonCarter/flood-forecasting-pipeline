@@ -35,7 +35,7 @@ def forecast_latest(station=None, horizons=None, client=None, write_bq=False):
     horizons = horizons or HORIZONS
 
     models, model_name = load_best_model(client=client, station=station)
-    architecture, use_rain = split_model_name(model_name)
+    architecture, use_rain, use_calendar_extra = split_model_name(model_name)
     df_scaled, metadata, scalers = load_recent_scaled(client, lookback=LOOKBACK, use_rain=use_rain)
 
     generated_at = pd.Timestamp.now(tz="UTC").tz_localize(None)
@@ -55,7 +55,7 @@ def forecast_latest(station=None, horizons=None, client=None, write_bq=False):
                 })
     elif architecture in TORCH_MODEL_NAMES:
         for target, by_horizon in models.items():
-            cols = feature_cols_for(metadata, target, use_rain)
+            cols = feature_cols_for(metadata, target, use_rain, use_calendar_extra)
             for h, model in by_horizon.items():
                 if h not in horizons:
                     continue

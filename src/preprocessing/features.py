@@ -1,5 +1,5 @@
-"""Model features built on top of station_features: cyclical calendar encoding
-and per-station catchment rainfall accumulations.
+"""Model features built on top of station_features: cyclical calendar encoding,
+per-station catchment rainfall accumulations, and water-level rate of change.
 
 Dipakai oleh pipeline preprocessing (training) dan package prediction
 (serving), supaya fitur keduanya dihitung oleh kode yang sama.
@@ -11,26 +11,96 @@ import numpy as np
 import pandas as pd
 from sklearn.preprocessing import MinMaxScaler
 
+from .config import CALENDAR_ABLATION, CALENDAR_BINARY, CALENDAR_COLS, CALENDAR_CYCLICAL, LEGACY_CALENDAR_COLS
+
 logger = logging.getLogger(__name__)
 
 # Kolom kalender siklik -> periodenya. Encoding sin/cos membuat jam 23 dan
 # jam 0 (Desember dan Januari, Minggu dan Senin) berdekatan, dan skalanya
 # [-1, 1] seperti fitur lain (nilai mentah month 1..12 / hour 0..23 tidak).
 CYCLICAL_PERIODS = {"hour": 24, "month": 12, "day_of_week": 7}
-BINARY_CALENDAR_COLS = ["is_weekend", "is_holiday", "is_rainy_season"]
-CALENDAR_FEATURE_COLS = ([f"{col}_{fn}" for col in CYCLICAL_PERIODS for fn in ("sin", "cos")]
-                         + BINARY_CALENDAR_COLS)
+
+# Kolom kalender yang sudah tidak ada di station_features, tapi masih dipakai
+# model lama: diturunkan dari kolom mentah dengan encoding saat model itu
+# dilatih. is_rainy_season dulu TERBALIK: 0 = Nov-Apr (hujan), 1 = Mei-Okt.
+LEGACY_CALENDAR = {
+    "is_rainy_season": lambda df: (~df["month"].isin([11, 12, 1, 2, 3, 4])).astype(int),
+}
 
 
-def encode_calendar(df):
-    """Ganti hour/month/day_of_week dengan pasangan sin/cos; kolom biner tetap."""
-    out = df.copy()
-    for col, period in CYCLICAL_PERIODS.items():
-        angle = 2 * np.pi * out[col].astype(float) / period
-        out[f"{col}_sin"] = np.sin(angle)
-        out[f"{col}_cos"] = np.cos(angle)
-    others = [c for c in out.columns if c not in CYCLICAL_PERIODS and c not in CALENDAR_FEATURE_COLS]
-    return out[others + CALENDAR_FEATURE_COLS]
+def calendar_feature_cols(cyclical, binary):
+    """Nama kolom fitur kalender: <x>_sin, <x>_cos untuk tiap `cyclical`, lalu `binary`."""
+    unknown = [c for c in cyclical if c not in CYCLICAL_PERIODS]
+    if unknown:
+        raise ValueError(f"Kalender siklik tidak dikenal: {unknown} (pilihan: {list(CYCLICAL_PERIODS)})")
+    return [f"{col}_{fn}" for col in cyclical for fn in ("sin", "cos")] + list(binary)
+
+
+def calendar_ablation_cols(feature_cols, variables):
+    """Kolom di `feature_cols` milik `variables` (kedua sisi pasangan sin/cos ikut)."""
+    def variable(col):
+        base, _, fn = col.rpartition("_")
+        return base if fn in ("sin", "cos") and base in CYCLICAL_PERIODS else col
+    return [c for c in feature_cols if variable(c) in variables]
+
+
+# Fitur kalender default (config/preprocessing.yaml `calendar`).
+CALENDAR_FEATURE_COLS = calendar_feature_cols(CALENDAR_CYCLICAL, CALENDAR_BINARY)
+CALENDAR_ABLATION_COLS = calendar_ablation_cols(CALENDAR_FEATURE_COLS, CALENDAR_ABLATION)
+
+
+def encode_calendar(df, feature_cols=None):
+    """Ganti kolom kalender mentah dengan `feature_cols` (default: config):
+    <x>_sin/<x>_cos untuk kalender siklik, kolom biner apa adanya, kolom lama
+    (LEGACY_CALENDAR) diturunkan bila tidak ada di `df`. Kolom lain (stasiun,
+    flag observasi) tetap, di depan."""
+    feature_cols = CALENDAR_FEATURE_COLS if feature_cols is None else list(feature_cols)
+    new = {}
+    for col in feature_cols:
+        base, _, fn = col.rpartition("_")
+        if fn in ("sin", "cos") and base in CYCLICAL_PERIODS:
+            angle = 2 * np.pi * df[base].astype(float) / CYCLICAL_PERIODS[base]
+            new[col] = np.sin(angle) if fn == "sin" else np.cos(angle)
+        elif col in df.columns:
+            new[col] = df[col]
+        elif col in LEGACY_CALENDAR:
+            new[col] = LEGACY_CALENDAR[col](df)
+        else:
+            raise KeyError(f"Kolom kalender {col!r} tidak ada di data dan tidak bisa diturunkan.")
+    raw = set(CALENDAR_COLS) | set(LEGACY_CALENDAR_COLS) | set(feature_cols)
+    others = [c for c in df.columns if c not in raw]
+    return pd.concat([df[others], pd.DataFrame(new, index=df.index)], axis=1)
+
+
+def delta_feature_col(station_bq, hours):
+    return f"dtma_{station_bq}_{hours}h"
+
+
+def delta_sources(station_cols, upstream):
+    """{stasiun: [stasiun sumber ΔTMA]}: stasiun itu sendiri + hulunya di `upstream`."""
+    unknown = sorted({u for ups in upstream.values() for u in ups} - set(station_cols))
+    if unknown:
+        raise KeyError(f"Stasiun hulu {unknown} di config delta.upstream tidak ada di data.")
+    return {s: [s] + [u for u in upstream.get(s, []) if u != s] for s in station_cols}
+
+
+def delta_features(df_scaled, sources_by_station, hours, column_map):
+    """ΔTMA: selisih TMA ter-scale antara baris t dan t-k (k di `hours`) untuk
+    tiap stasiun sumber. Grid harus per jam dan kontinu. Baris tanpa riwayat
+    cukup diisi 0. Kolom satu sumber dipakai bersama (mis. ΔTMA Katulampa untuk
+    Katulampa dan Depok).
+
+    Return (features, {stasiun: [kolom fitur]})."""
+    columns, cols_by_station = {}, {}
+    for station, sources in sources_by_station.items():
+        cols_by_station[station] = []
+        for src in sources:
+            for k in hours:
+                name = delta_feature_col(column_map[src], k)
+                if name not in columns:
+                    columns[name] = df_scaled[src].diff(k).fillna(0.0)
+                cols_by_station[station].append(name)
+    return pd.DataFrame(columns, index=df_scaled.index), cols_by_station
 
 
 def top_cells_by_station(ranking, top):

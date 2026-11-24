@@ -21,9 +21,11 @@ resampling.to_wide                  (pure: pivot -> one column per station, hour
         |
 outliers.clean_glitches             (pure, CLEAN_GLITCHES: out-of-range values + 1-3 h spikes -> NaN)
         |
+gaps.observed_flags                 (pure: <station>__obs = 1 where measured, before any filling)
 gaps.fill_gaps                      (pure: time interpolate -> ffill -> bfill, limit 6 h)
         |
-resampling.to_daily_max             (pure, granularity daily only: hourly grid -> daily max)
+resampling.to_daily_max             (pure, granularity daily only: hourly grid -> daily max;
+                                     a day is observed if any of its hours is)
         |
 features.add_calendar_features      (pure: CALENDAR_COLS, Indonesian holidays)
         |
@@ -33,8 +35,11 @@ storage.save_parquet / save_station_features   (I/O: local parquet; BigQuery onl
 Everything except `crawler` and `storage` is pure and unit-tested
 (`tests/raw_preprocessing/`). `CALENDAR_COLS` is defined here as the
 producer and duplicated in `preprocessing.config` as the consumer; a test
-asserts the two lists stay identical. With `granularity: daily`, `hour` is
-always 0 — it's kept only so the column schema matches `station_features`.
+asserts the two lists stay identical (same for `OBSERVED_SUFFIX`). With
+`granularity: daily`, `hour` is always 0 — it's kept only so the column schema
+matches `station_features`. `is_rainy_season` is no longer produced (it was
+inverted and fully determined by `month`); `_merge_incremental` refuses to merge
+into a table with the old schema and asks for one full crawl.
 
 ## `src/rainfall` (builds `rainfall_hourly`)
 
@@ -72,26 +77,31 @@ Entry point: `make preprocess` / `python -m preprocessing` -> `pipeline.run()`.
 ```
 bigquery_io.load_station_features   (I/O: reads station_features_<granularity>)
         |
-splitting.get_station_cols / split_data      (pure: train/val/test by ratio)
+splitting.get_station_cols / split_data      (pure: train/val/test by ratio; skips calendar + __obs columns)
         |
 imputation.compute_hourly_medians / fill_nan_hourly_median   (pure)
         |
 scaling.fit_scalers / apply_scalers / to_bq_column           (pure)
-features.encode_calendar                                     (pure: hour/month/day_of_week -> sin/cos)
+features.encode_calendar                                     (pure: config `calendar` -> sin/cos + 0/1;
+                                                              legacy is_rainy_season derived for old models)
+features.delta_sources / delta_features                      (pure: ΔTMA 1/3 h of scaled level, target + upstream)
         |
 features.top_cells_by_station       (pure: rain cells per station from rainfall_cell_ranking.csv)
 bigquery_io.load_rainfall_cells     (I/O: reads those cells from rainfall_hourly)
 features.rain_features / fit_rain_scalers / apply_rain_scalers   (pure: catchment mean,
-                                     1..24 h sums over the full history, log1p + MinMax fit on train)
+                                     1/3/6 h sums over the full history, log1p + MinMax fit on train)
         |
-metadata.build_metadata             (pure: feature cols per station, rain cells, fill medians)
+metadata.build_metadata             (pure: feature cols per station, rain cells, ΔTMA sources,
+                                     calendar ablation cols, observed cols, fill medians)
 storage.save_preprocessed_data / save_metadata / save_scalers  (I/O: writes *_<granularity>)
 ```
 
 Rain features are hourly-only and switched by `rainfall.enabled` in
 `config/preprocessing.yaml`. Every model gets `base_feature_cols` (all
 stations + calendar); `feature_cols_by_station` adds the target station's
-rain columns. Rain scalers are stored in the scalers table next to the
+ΔTMA and rain columns. `calendar_ablation_cols` lists the columns the `_nocal`
+variants drop, and `observed_cols` names the per-station observation flags in
+`preprocessed_data` that the notebooks use to score measured targets only. Rain scalers are stored in the scalers table next to the
 station scalers, keyed by column name. `splitting`, `imputation`, `scaling`,
 `features` and `metadata` have no BigQuery dependency and are unit-tested
 directly (see `tests/preprocessing/`). `bigquery_io` and `storage` are I/O
@@ -104,12 +114,14 @@ Entry point: `predict.main()` -> `pipeline.forecast_latest()`.
 
 ```
 best_model.load_best_model     (I/O: queries/prediction/*.sql — model_selection + {model}_weights;
-                                 n_features per station from metadata)
+                                 n_features per station from metadata; a weights row with
+                                 horizon NULL is a MIMO model, split per horizon by
+                                 architectures.HorizonOutput)
 data.load_recent_scaled        (I/O: reads prediction.yaml's station_features + rainfall,
                                  rebuilds features with preprocessing's functions,
-                                 stored fill medians and scalers)
+                                 stored fill medians, calendar/ΔTMA columns and scalers)
         |
-features.split_model_name / feature_cols_for   (pure: "_norain" variants, columns per station)
+features.split_model_name / feature_cols_for   (pure: "_norain"/"_nocal" variants, columns per station)
 windowing.torch_window / prophet_frame   (pure: shape data for inference)
         |
 inference.forecast_torch / forecast_prophet   (runs the loaded model)

@@ -18,7 +18,15 @@ if GRANULARITY not in GRANULARITIES:
     raise ValueError(f"granularity di config/preprocessing.yaml harus salah satu dari {GRANULARITIES}, "
                      f"bukan {GRANULARITY!r}")
 
-CALENDAR_COLS = ["hour", "month", "day_of_week", "is_weekend", "is_holiday", "is_rainy_season"]
+# Kolom kalender mentah di station_features (harus identik dengan
+# raw_preprocessing.config.CALENDAR_COLS). LEGACY_CALENDAR_COLS: kolom yang
+# sudah dihapus dari station_features tapi mungkin masih ada di tabel lama.
+CALENDAR_COLS = ["hour", "month", "day_of_week", "is_weekend", "is_holiday"]
+LEGACY_CALENDAR_COLS = ["is_rainy_season"]
+
+# Flag observasi per stasiun di station_features ("<stasiun>__obs"), harus
+# identik dengan raw_preprocessing.config.OBSERVED_SUFFIX.
+OBSERVED_SUFFIX = "__obs"
 
 TRAIN_RATIO = 0.70
 VAL_RATIO = 0.15
@@ -40,3 +48,13 @@ RAIN_TABLE = f"{PROJECT_ID}.{DATASET}.{_rain['table']}"
 RAIN_RANKING_PATH = CONFIG_DIR.parent / _rain["ranking"]
 RAIN_TOP_CELLS = int(_rain["top_cells"])
 RAIN_ACCUM_HOURS = [int(h) for h in _rain["accum_hours"]]
+
+_calendar = _config["calendar"]
+CALENDAR_CYCLICAL = list(_calendar["cyclical"])
+CALENDAR_BINARY = list(_calendar["binary"])
+CALENDAR_ABLATION = list(_calendar["ablation"])
+
+_delta = _config["delta"]
+DELTA_ENABLED = bool(_delta["enabled"])
+DELTA_HOURS = [int(h) for h in _delta["hours"]]
+DELTA_UPSTREAM = {station: list(up) for station, up in (_delta.get("upstream") or {}).items()}

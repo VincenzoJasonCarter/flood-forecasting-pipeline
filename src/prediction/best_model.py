@@ -54,7 +54,7 @@ def load_prophet_models(client, model_name="prophet", station=None):
 
 
 def load_torch_models(client, model_name, station=None, horizon=None):
-    architecture, use_rain = split_model_name(model_name)
+    architecture, use_rain, use_calendar_extra = split_model_name(model_name)
     metadata = load_metadata(client)
     build_model = TORCH_ARCHITECTURES[architecture]
 
@@ -68,7 +68,7 @@ def load_torch_models(client, model_name, station=None, horizon=None):
     models = {}
     for _, row in rows.iterrows():
         station = row["station"]
-        n_features = len(feature_cols_for(metadata, station, use_rain))
+        n_features = len(feature_cols_for(metadata, station, use_rain, use_calendar_extra))
         mimo = pd.isna(row["horizon"])   # NULL = satu model MIMO untuk semua HORIZONS
         model = build_model(n_features, n_outputs=len(HORIZONS) if mimo else 1).to(DEVICE)
         try:
@@ -108,7 +108,7 @@ def load_best_model(client=None, station=None, horizon=None):
         client = get_client()
 
     model_name = get_best_model_name(client)
-    architecture, _ = split_model_name(model_name)
+    architecture, _, _ = split_model_name(model_name)
 
     if architecture == "prophet":
         if horizon is not None:

@@ -85,3 +85,31 @@ def test_merge_incremental_drops_columns_not_in_existing():
 
     assert "Station C" not in merged.columns
     assert merged.columns.tolist() == existing.columns.tolist()
+
+
+def test_merge_incremental_keeps_observed_columns_before_calendar():
+    from raw_preprocessing.config import observed_col
+
+    obs = observed_col("Station A")
+    existing = _hourly_frame(48, 1)
+    existing.insert(2, obs, 1)
+    new = _hourly_frame(48, 2, start="2026-01-01 00:00")
+    new.insert(2, obs, 0)
+    merged = _merge_incremental(existing, new, "2026-01-01")
+
+    assert merged.columns.tolist() == ["Station A", "Station B", obs] + CALENDAR_COLS
+    assert merged.loc["2026-01-02 00:00", obs] == 0
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_merge_incremental_rejects_old_schema(legacy):
+    from raw_preprocessing.config import observed_col
+
+    existing = _hourly_frame(48, 1)
+    new = _hourly_frame(48, 2, start="2026-01-01 00:00")
+    if legacy:  # tabel lama masih punya kolom kalender yang sudah dihapus
+        existing["is_rainy_season"] = 0
+    else:       # tabel lama belum punya flag observasi
+        new.insert(2, observed_col("Station A"), 1)
+    with pytest.raises(RuntimeError, match="full crawl"):
+        _merge_incremental(existing, new, "2026-01-01")

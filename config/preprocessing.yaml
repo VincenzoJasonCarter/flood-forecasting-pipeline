@@ -28,4 +28,26 @@ rainfall:
   table: rainfall_hourly
   ranking: artifacts/rainfall_cell_ranking.csv   # relatif ke root repo
   top_cells: 3              # <= TOP yang dipakai `make rainfall-bq`
-  accum_hours: [1, 3, 6, 12, 24]
+  # 12 dan 24 jam dibuang: terlalu lambat untuk h+1/h+3, dan akumulasi yang
+  # saling berkorelasi tinggi membagi bobot VSN/importance di antara mereka.
+  accum_hours: [1, 3, 6]
+
+# Fitur kalender model. cyclical -> pasangan <x>_sin/<x>_cos, binary -> 0/1 apa
+# adanya. `ablation` = variabel tanpa mekanisme hidrologis yang jelas; notebook
+# 02-04 dengan USE_CALENDAR_EXTRA = False melatih tanpa variabel ini (model
+# <name>_nocal) untuk mengukur kontribusinya (delta NSE). `is_rainy_season`
+# sudah dihapus: terbalik dan redundan dengan month.
+calendar:
+  cyclical: [hour, month, day_of_week]
+  binary: [is_weekend, is_holiday]
+  ablation: [day_of_week, is_weekend, is_holiday]
+
+# Fitur laju perubahan TMA (granularity hourly saja): selisih TMA ter-scale
+# antara t dan t-k jam untuk tiap k di `hours`, dari stasiun target sendiri
+# ditambah stasiun hulunya di `upstream` (satu-satunya pasangan pos di alur
+# yang sama: Katulampa -> Depok, waktu tempuh ~4 jam, lihat `make travel-time`).
+delta:
+  enabled: true
+  hours: [1, 3]
+  upstream:
+    Pos Depok: [Bendung Katulampa]

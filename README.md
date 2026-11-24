@@ -265,7 +265,10 @@ Hourly rainfall comes from Open-Meteo's Historical Forecast API (ECMWF IFS,
 ~9 km grid, no API key). Instead of exact station coordinates, every model
 grid cell inside the upstream bounding box in `config/rainfall.yaml` is
 fetched (one `rain_<lat>_<lon>` column per cell); hours that haven't happened
-yet are dropped, since the API also returns forecasts.
+yet are dropped, since the API also returns forecasts. These values are
+short-range **model output (NWP), not gauge or radar observations**, and IFS
+at ~9 km is weak for hourly convective rain over Jabodetabek, so treat the rain
+features as a noisy proxy.
 
 The free API quota is weighted (locations × 2-week blocks; 600/min,
 5,000/h, 10,000/day), so requests are throttled automatically, and the full
@@ -389,6 +392,12 @@ What the numbers say:
 Source-table caveat: it has no column saying whether the metrics come from the
 validation or the test split, so the figures above are reported as-is.
 
+These numbers predate the feature-engineering revision (no `is_rainy_season`,
+rain sums 1/3/6 h only, ΔTMA features) and were computed on every test target,
+including filled ones. After retraining, metrics count only measured targets,
+and notebook 06 adds a persistence baseline (ŷ(t+h) = y(t)), skill score,
+cross-correlation lag and the calendar ablation (`<model>_nocal`).
+
 To refresh after retraining, re-run notebook 06 and re-export its figures to
 `docs/images/training_report/`; the tables above are copied from its output.
 
@@ -396,26 +405,39 @@ To refresh after retraining, re-run notebook 06 and re-export its figures to
 
 0. `raw_preprocessing` crawls hourly water-level reports from the
    sisteminformasibanjir API, resamples them to a continuous hourly grid per
-   station, fills short gaps (≤ 6 h per fill step), optionally aggregates to
-   the daily maximum per station (`granularity`), adds calendar features,
-   and writes `station_features_hourly` / `station_features_daily`. Outlier flags are computed for reporting;
+   station, flags which values were measured (`<station>__obs`, taken before
+   any filling), fills short gaps (≤ 6 h per fill step), optionally aggregates
+   to the daily maximum per station (`granularity`), adds calendar features
+   (hour, month, day of week, weekend, holiday), and writes
+   `station_features_hourly` / `station_features_daily`. A schema change
+   (e.g. the new `__obs` columns) needs one full crawl
+   (`make raw-preprocess-bq`) before incremental runs work again. Outlier flags are computed for reporting;
    spike removal is off by default to match the data models were trained on.
 1. `rainfall` fetches hourly rain per model grid cell from Open-Meteo into
    `rainfall_hourly` and ranks cells per station (see above).
 2. `preprocessing` reads `station_features_<granularity>`, fills NaNs with
    per-station hourly medians from the train split (an overall median for
    daily data), scales each station with its own `MinMaxScaler`, encodes
-   hour/month/day-of-week as sin/cos, and — hourly only — adds per-station
+   the calendar columns from `calendar` in `config/preprocessing.yaml` as sin/cos
+   or 0/1, and — hourly only — adds ΔTMA features (1 h and 3 h change of the
+   scaled level of the target station, plus Katulampa for Depok) and per-station
    catchment rain features: the mean of the station's top cells, summed over
-   the last 1/3/6/12/24 h (log1p + `MinMaxScaler`). It writes
+   the last 1/3/6 h (log1p + `MinMaxScaler`). The observation flags are
+   carried into `preprocessed_data` so metrics skip filled targets. It writes
    `preprocessed_data_<granularity>`, `preprocessing_metadata_<granularity>`
-   (feature columns per station, rain cells, fill medians) and
-   `preprocessing_scalers_<granularity>` to BigQuery.
+   (feature columns per station, rain cells, ΔTMA sources, observation-flag
+   columns, fill medians) and `preprocessing_scalers_<granularity>` to BigQuery.
 3. Training (notebooks 01–04, Colab) fits Prophet/LSTM/GRU/TFT per station on
-   that data — every station + calendar, plus the target station's rain
-   features — and writes weights to `{model}_weights_<g>` plus
+   that data — every station + calendar, plus the target station's ΔTMA and
+   rain features. Validation/test metrics use measured targets only.
+   LSTM, GRU and TFT each train one multi-horizon (MIMO) model per station
+   that predicts every horizon at once, stored with `horizon = NULL`; the
+   direct strategy (one model per station × horizon) is only trained in each
+   notebook's experiment section as a comparison. Weights go to
+   `{model}_weights_<g>` plus
    validation/test metrics; `USE_RAINFALL = False` trains the no-rain
-   ablation as `{model}_norain`. Notebook 05 writes the winner to
+   ablation as `{model}_norain`, `USE_CALENDAR_EXTRA = False` (02–04) the
+   ablation without day of week/weekend/holiday as `{model}_nocal`. Notebook 05 writes the winner to
    `model_selection_<g>`; notebook 06 reports the comparison (see
    [Training results](#training-results)).
 4. `prediction` reads `model_selection` to pick the winning model, loads its
