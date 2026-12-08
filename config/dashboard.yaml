@@ -2,6 +2,11 @@
 # dan granularity ikut config/prediction.yaml: dashboard membaca forecast_output
 # dan station_features dari tabel yang sama dengan yang ditulis `make predict-bq`.
 
+# Penafian di bawah header dashboard, di sampul dan kaki tiap halaman laporan PDF. Dashboard bisa
+# dibuka publik (deploy/setup_dashboard.sh PUBLIC=true): status Siaga dan saran tindakan dari model
+# riset jangan sampai dikira peringatan resmi. null = tidak ditampilkan.
+disclaimer: Prakiraan dari model riset, bukan peringatan resmi. Ikuti informasi dan arahan BPBD DKI Jakarta.
+
 # Berapa langkah waktu TMA aktual yang ditampilkan di grafik (jam/hari sesuai granularity).
 history_steps: 72
 

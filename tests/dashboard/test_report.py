@@ -233,3 +233,12 @@ def test_report_pdf_has_the_travel_time_table_per_kecamatan():
     assert "Tenggat persiapan: segera di Kec Hulu; paling lambat pukul 13:00 di Kec Hilir" in flat
     assert "Waktu tempuh = perkiraan" in flat
     assert "Perkiraan waktu tiba gelombang" not in _pdf_text(build_report(snap, rows, [1, 3], AS_OF, "x", CFG))
+
+
+def test_report_puts_the_disclaimer_on_the_cover_and_every_page_footer():
+    note = "Bukan peringatan resmi & ikuti BPBD"
+    pdf = build_report(_snap(), _rows(), [1, 3], AS_OF, "x", {**CFG, "disclaimer": note},
+                       sources=f"{note} · Sumber")
+    pages = [page.extract_text() for page in PdfReader(BytesIO(pdf)).pages]
+    assert all(note in text for text in pages)  # sampul lewat cover.disclaimer, naskah lewat kaki (sources)
+    assert note not in _pdf_text(build_report(_snap(), _rows(), [1, 3], AS_OF, "x", CFG))

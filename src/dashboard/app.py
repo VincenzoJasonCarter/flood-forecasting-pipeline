@@ -10,8 +10,8 @@ from urllib.parse import parse_qs, urlencode
 
 from dash import ALL, Dash, Input, Output, State, ctx, dcc, html, no_update
 
-from .data import (GRANULARITY, REFRESH_SECONDS, REPORT, RISE_THRESHOLD_CM, STATIONS, STEP_HOURS, UNIT, load_history,
-                   load_snapshot)
+from .data import (DISCLAIMER, GRANULARITY, REFRESH_SECONDS, REPORT, RISE_THRESHOLD_CM, STATIONS, STEP_HOURS, UNIT,
+                   load_history, load_snapshot)
 from .figures import (BULAN, HILIR, HILIR_BUFFER_M, HILIR_RUAS_KM, SIAGA_NAME, blank_figure, gauge, hilir_kecamatan,
                       map_figure, rain_totals, river_label, station_figure, station_rows)
 from .overview import RAIN_NAMES, card_figure, num_id, rain_band, status_banner, worst_at, worst_ahead
@@ -37,13 +37,15 @@ NO_BQ = "Gagal membaca BigQuery, lihat log server."
 WIB = timezone(timedelta(hours=7))  # jam data API dan "diperbarui" memakai waktu Jakarta
 RAIN_STEPS = 24  # "hujan 24 jam": tabel hujan selalu per jam, juga saat granularity TMA harian
 REPORT_CFG = {**REPORT, "unit": UNIT, "rise_cm": RISE_THRESHOLD_CM, "rain_steps": RAIN_STEPS, "hilir": HILIR,
-              "kmh": wave_speed_kmh(REPORT.get("tempuh"), HILIR_RUAS_KM)}
+              "kmh": wave_speed_kmh(REPORT.get("tempuh"), HILIR_RUAS_KM), "disclaimer": DISCLAIMER}
 DEMO = None  # teks penanda data palsu di header (dashboard.demo, `make dashboard-demo`); None = data nyata
 ATTN_CARDS = 3  # kartu "perlu tindakan" di ringkasan; sisanya hanya disebut namanya
 SOURCES = ("TMA dan status siaga: sisteminformasibanjir.jakarta.go.id · Batas siaga dan tindakan: Pedoman "
            "Pengendalian Banjir BPBD DKI Jakarta (2020) · Hujan: Open-Meteo, ECMWF IFS · Batas wilayah dan "
            "sungai: © OpenStreetMap contributors (ODbL) · "
            "Koordinat pos dan wilayah hilir perkiraan")
+if DISCLAIMER:  # juga di kaki tiap halaman PDF, yang memakai SOURCES
+    SOURCES = f"{DISCLAIMER} · {SOURCES}"
 
 
 def _snapshot(force=False):
@@ -799,6 +801,8 @@ def serve_layout():
                                   n_clicks=0, title="Muat ulang", **{"aria-label": "Muat ulang"})],
                      className="bar-right"),
         ], className="column bar"), className="topbar"),
+        *([html.Div(html.Div(DISCLAIMER, className="column"), className="disclaimer", role="note")]
+          if DISCLAIMER else []),
         html.Main(id="page", className="column"),
         html.Footer(SOURCES, className="column sources"),
         dcc.Store(id="version"),

@@ -208,3 +208,10 @@ def test_report_downloads_only_on_a_real_click(monkeypatch):
     assert app.download_report_brief(0) is app.no_update  # tombol baru disisipkan halaman, belum diklik
     assert app.download_report(None) is app.no_update
     assert app.download_report_brief(1) == "pdf" and app.download_report(1) == "pdf"
+
+
+def test_layout_shows_the_disclaimer_under_the_header_and_in_the_footer():
+    layout = app.serve_layout()
+    notes = [c for c in layout.children if getattr(c, "className", None) == "disclaimer"]
+    assert app.DISCLAIMER and len(notes) == 1 and notes[0].children.children == app.DISCLAIMER
+    assert app.SOURCES.startswith(app.DISCLAIMER) and app.REPORT_CFG["disclaimer"] == app.DISCLAIMER

@@ -27,6 +27,7 @@ HISTORY_STEPS = int(_dashboard["history_steps"])
 REFRESH_SECONDS = int(_dashboard["refresh_seconds"])
 RISE_THRESHOLD_CM = float(_dashboard["rise_threshold_cm"])
 REPORT = _dashboard["laporan"]  # {trend_steps, near_limit_cm, heavy_rain_mm, tindakan}
+DISCLAIMER = _dashboard.get("disclaimer")  # None = tanpa penafian
 STATIONS = _dashboard["stations"]  # {nama kolom: {label, aliran, lat, lon, siaga}}, urutan = urutan di papan status
 
 _PREFIX = f"{_prediction['project']}.{_prediction['dataset']}"

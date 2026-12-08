@@ -51,6 +51,8 @@ class CoverPage(Flowable):
         getattr(self, f"_{self.style}")(c)
         if self.doc["cover"]["demo"]:
             self._demo(c)
+        if self.doc["cover"].get("disclaimer"):
+            self._disclaimer(c)
         c.restoreState()
 
     # ---------- helpers ----------
@@ -83,6 +85,12 @@ class CoverPage(Flowable):
         c.setFillColor(colors.HexColor(STATUS[1]))
         c.roundRect(x, y - 5, w, 17, 4, stroke=0, fill=1)
         self._text(c, x + 8, y, text, 8, "Geist-Bold", "#ffffff")
+
+    def _disclaimer(self, c):
+        """Penafian di dasar sampul, di bawah isi ketiga gaya (yang terbawah berakhir di ~y 53)."""
+        self._para(c, _t(self.doc["cover"]["disclaimer"]),
+                   _style("cd", 8.5, 11.5, "Geist-Medium", color=INK, alignment=TA_CENTER), MARGIN_X, 44,
+                   PAGE_W - 2 * MARGIN_X)
 
     def _numbers(self, c, x, top, width, ink=INK, sub=MUTED):
         """Tiga angka utama sejajar: pos di atas Normal, kecamatan terdampak, gelombang paling cepat."""

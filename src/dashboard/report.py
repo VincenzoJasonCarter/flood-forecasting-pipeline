@@ -305,7 +305,7 @@ def report_content(snap, rows, horizons, now, finding, cfg, sources=""):
                   "kepada": (cfg.get("sampul") or {}).get("kepada"),
                   "disusun_oleh": (cfg.get("sampul") or {}).get("disusun_oleh"),
                   "data": f"{_stamp(as_of)} WIB" if as_of is not None else "Data belum ada",
-                  "made": f"{_stamp(now)} WIB", "demo": cfg.get("demo"),
+                  "made": f"{_stamp(now)} WIB", "demo": cfg.get("demo"), "disclaimer": cfg.get("disclaimer"),
                   "gaya": (cfg.get("sampul") or {}).get("gaya", "formal")}, "stamp": _stamp(as_of if as_of is not None else now), "meta": meta,
         "severest": min((s for r in rows for s in r["status_by_h"].values()), default=None),
         "span": f"sampai +{horizons[-1]} {unit}" if horizons else "sekarang",
