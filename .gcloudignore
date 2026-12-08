@@ -14,4 +14,5 @@
 !src/**
 !deploy/
 !deploy/hourly_job.sh
+!deploy/dashboard.Dockerfile
 **/__pycache__/

@@ -328,6 +328,28 @@ bash deploy/setup_cloud_run.sh
 gcloud run jobs execute flood-hourly --region asia-southeast2 --project thesis-506605 --wait
 ```
 
+### Hosted dashboard (Cloud Run service)
+
+[`deploy/setup_dashboard.sh`](deploy/setup_dashboard.sh) deploys the dashboard as
+the Cloud Run service `flood-dashboard`, in the same project and region as the job. It
+builds a separate, slimmer image ([`deploy/dashboard.Dockerfile`](deploy/dashboard.Dockerfile):
+no torch or prophet) and runs gunicorn on `dashboard.wsgi:server`. It runs as its own
+service account, which can only read BigQuery. Run it once to set up, and again after
+any dashboard change to redeploy:
+
+```
+bash deploy/setup_dashboard.sh
+gcloud run services proxy flood-dashboard --region asia-southeast2 --project thesis-506605 --port 8050
+```
+
+The service is private by default, so the second command opens it on
+http://localhost:8050 using your gcloud login. To let someone else use the proxy,
+grant their Google account `roles/run.invoker` on the service. `PUBLIC=true bash
+deploy/setup_dashboard.sh` makes the URL public instead; the page then shows forecast
+Siaga statuses and evacuation advice to anyone who has the link. `MIN_INSTANCES=1`
+keeps one instance warm so the first visit after a quiet period doesn't wait for the
+container to start and BigQuery to load, at the cost of an instance that is always up.
+
 Run the test suite (unit tests only, no BigQuery access needed; the same
 command runs in CI on every push and pull request):
 
