@@ -5,7 +5,7 @@ from dashboard import data
 
 @pytest.fixture
 def cache(monkeypatch):
-    monkeypatch.setattr(data, "_cache", {"at": float("-inf"), "value": None, "error": None})
+    monkeypatch.setattr(data, "_cache", {"at": float("-inf"), "ok_at": float("-inf"), "value": None, "error": None})
     monkeypatch.setattr(data, "_get_client", lambda: None)
     calls = []
 
@@ -62,6 +62,25 @@ def test_with_the_background_refresher_a_stale_snapshot_is_served_without_waitin
     data._cache["at"] = float("-inf")  # lewat umur
     assert data.load_snapshot() == {"v": 1} and len(calls) == 1  # callback tidak memicu BigQuery
     assert data.load_snapshot(force=True) == {"v": 2}  # tombol Muat ulang tetap membaca ulang
+
+
+def test_with_the_background_refresher_failing_a_callback_reads_bigquery_once_the_snapshot_is_too_old(
+        cache, monkeypatch):
+    # Cloud Run men-throttle CPU di luar request: pembacaan latar belakang bisa gagal terus (SSL EOF),
+    # jadi callback (yang punya CPU selama request) membaca sendiri begitu snapshot terlalu tua.
+    from types import SimpleNamespace
+    query, calls = cache
+    query([{"v": 1}, RuntimeError("ssl eof"), {"v": 2}])
+    now = [0.0]
+    monkeypatch.setattr(data, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(data, "_refresher", {"on": True})
+    assert data.load_snapshot() == {"v": 1}
+    now[0] += data.REFRESH_SECONDS
+    assert data.load_snapshot(force=True) == {"v": 1}  # pembaru latar belakang gagal
+    now[0] += data._CACHE_TTL_S + 1
+    assert data.load_snapshot() == {"v": 1} and len(calls) == 2  # belum terlalu tua: tetap dari cache
+    now[0] += data.REFRESH_SECONDS
+    assert data.load_snapshot() == {"v": 2} and len(calls) == 3  # lewat 2x refresh tanpa sukses: baca di request
 
 
 def test_background_refresher_warms_long_history_only_beyond_the_snapshot(monkeypatch):

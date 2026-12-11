@@ -54,8 +54,9 @@ echo "== Cloud Run service $SERVICE"
 # MAX_INSTANCES: tiap instance punya pembaca BigQuery latar belakang dan cache sendiri, jadi tiap
 # instance tambahan = query BigQuery tambahan. 1 cukup untuk privat; untuk publik 3-5 supaya lonjakan
 # pengunjung saat banjir tidak antre di satu instance. CPU di-throttle di luar request (billing
-# per request): thread pembaca jalan saat ada yang membuka halaman, dan tick 5 menit di halaman
-# mengambil snapshot barunya.
+# per request): thread pembaca latar belakang nyaris tanpa CPU dan pembacaannya sering gagal
+# (SSL EOF ke BigQuery), jadi kalau snapshot sudah lewat 2x refresh_seconds, callback halaman
+# membaca BigQuery sendiri selama request (dashboard/data.py, _too_old).
 if [ "$PUBLIC" = "true" ]; then auth=--allow-unauthenticated; else auth=--no-allow-unauthenticated; fi
 gc run deploy "$SERVICE" --region "$REGION" --image "$IMAGE" --service-account "$SA" \
     --set-env-vars "GCP_PROJECT=$PROJECT,TZ=Asia/Jakarta" \

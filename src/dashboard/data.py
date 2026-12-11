@@ -44,7 +44,8 @@ _QUERY_TIMEOUT_S = 60  # halaman lebih baik cepat menyajikan snapshot lama darip
 
 _lock = threading.Lock()  # satu pembacaan BigQuery pada satu waktu
 _client = None
-_cache = {"at": float("-inf"), "value": None, "error": None}
+# at = pembacaan terakhir (sukses atau gagal, untuk TTL), ok_at = pembacaan sukses terakhir
+_cache = {"at": float("-inf"), "ok_at": float("-inf"), "value": None, "error": None}
 _history = {}  # (pos, langkah) -> (waktu baca, DataFrame); filter rentang grafik di halaman detail
 _refresher = {"on": False}  # True setelah start_refresher: callback tidak pernah menunggu BigQuery lagi
 _start_lock = threading.Lock()
@@ -144,6 +145,15 @@ def _expired():
     return time.monotonic() - _cache["at"] > _CACHE_TTL_S
 
 
+def _too_old():
+    """Pembaru latar belakang sudah 2x refresh_seconds tanpa sukses.
+
+    Di Cloud Run CPU di-throttle di luar request, jadi thread pembaru bisa gagal terus (TLS ke
+    BigQuery putus: SSL EOF). Callback punya CPU selama request, jadi dialah yang membaca.
+    """
+    return time.monotonic() - _cache["ok_at"] > 2 * REFRESH_SECONDS
+
+
 def _served():
     if _cache["value"] is None and _cache["error"] is not None:
         raise _cache["error"]
@@ -157,16 +167,25 @@ def load_snapshot(force=False):
     membaca ulang walau cache masih segar. Kalau BigQuery gagal, snapshot terakhir yang berhasil tetap
     disajikan (umurnya terlihat di "Data terakhir"), dan kegagalan ikut di-cache selama TTL supaya tiap
     callback tidak mencoba ulang. Selama satu callback membaca, callback lain langsung memakai snapshot
-    lama alih-alih antre di belakangnya; hanya pembacaan pertama yang ditunggu.
+    lama alih-alih antre di belakangnya; yang ditunggu hanya pembacaan pertama dan pembacaan saat
+    snapshot sudah terlalu tua (_too_old).
     """
-    if not force and (not _expired() or (_refresher["on"] and _cache["value"] is not None)):
+    stale = _cache["value"] is None or (_refresher["on"] and _too_old())
+    if not force and (not _expired() or (_refresher["on"] and not stale)):
         return _served()
-    if not _lock.acquire(blocking=_cache["value"] is None):
+    if _cache["value"] is None:
+        acquired = _lock.acquire()
+    elif stale:  # tunggu pembacaan yang sedang jalan lalu pakai hasilnya, bukan snapshot yang basi
+        acquired = _lock.acquire(timeout=_QUERY_TIMEOUT_S)
+    else:
+        acquired = _lock.acquire(blocking=False)
+    if not acquired:
         return _cache["value"]
     try:
         if force or _expired():
             try:
                 _cache["value"], _cache["error"] = _query_all(_get_client()), None
+                _cache["ok_at"] = time.monotonic()
             except Exception as exc:
                 _cache["error"] = exc
                 if _cache["value"] is not None:
@@ -201,9 +220,9 @@ def _refresh_loop(steps_list):
 def start_refresher(history_steps=()):
     """Baca BigQuery di thread latar belakang: sekarang, lalu tiap refresh_seconds.
 
-    Callback Dash lalu hanya membaca snapshot yang sudah di memori (tanpa menunggu BigQuery), dan histori
-    rentang panjang ikut dipanaskan. Hanya yang pertama (sebelum ada data) yang ditunggu pengguna, dan itu
-    sudah berjalan sejak server mulai. Aman dipanggil berulang.
+    Callback Dash lalu membaca snapshot yang sudah di memori (tanpa menunggu BigQuery), dan histori
+    rentang panjang ikut dipanaskan. Pengguna hanya menunggu pembacaan pertama (sebelum ada data), dan
+    pembacaan saat pembaru ini lama tidak berhasil (lihat _too_old). Aman dipanggil berulang.
     """
     with _start_lock:
         if _refresher["on"]:
