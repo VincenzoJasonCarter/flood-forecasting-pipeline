@@ -605,12 +605,16 @@ h3 { margin: 0; }
 .vg-s.s4 .vg-s-k, .vg-s.s4 .vg-s-v { color: var(--ink); }
 .vg-s-line { flex: none; width: 14px; height: 0; border-top: 1px solid var(--muted); }
 .vg-s.left .vg-s-line, .vg-s.right .vg-s-line { margin: 0; }
-.ft { margin: 0 24px; padding: 4px 0 18px; border-top: 1px solid var(--rule); }
+/* kolom diatur di .ft dan dipakai tiap baris lewat subgrid: label selebar isinya ("Sekarang" tidak
+   menimpa angka, "+1 jam" tidak terpecah), angka mengisi sisa ruang, dan kolom tetap sejajar antarbaris */
+.ft { margin: 0 24px; padding: 4px 0 18px; border-top: 1px solid var(--rule);
+  display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content max-content; column-gap: 12px; }
+.ft > * { grid-column: 1 / -1; }
 .ft .empty { margin: 14px 0 0; }
 .ft-title { padding: 14px 0 6px; font-size: 15px; font-weight: 700; }
-.ft-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px 72px 84px; gap: 8px; align-items: center; padding: 9px 0;
+.ft-row { display: grid; grid-template-columns: subgrid; align-items: center; padding: 9px 0;
   border-top: 1px solid var(--rule); font-variant-numeric: tabular-nums; }
-.ft-h { color: #3a3a3a; }
+.ft-h { color: #3a3a3a; white-space: nowrap; }
 .ft-v { font-weight: 700; }
 .ft-d { text-align: right; font-size: 14px; font-weight: 600; color: var(--blue-ink); }
 .ft-d.down { color: var(--muted); }
@@ -652,5 +656,5 @@ h3 { margin: 0; }
   .hl-card:last-child:nth-child(2n + 1) { grid-column: auto; }
   .ds-v { font-size: 28px; }
   .vg { gap: 12px; }
-  .ft-row { grid-template-columns: minmax(0, 1fr) 80px 60px 80px; }
+  .ft { column-gap: 8px; }
 }

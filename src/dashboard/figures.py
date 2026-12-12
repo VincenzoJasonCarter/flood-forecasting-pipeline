@@ -359,19 +359,33 @@ def station_figure(levels, forecast, station, unit="jam", limits=None):
     if not fc.empty:
         x, y = list(fc["forecast_time"]), list(fc["predicted_value_cm"])
         hover = [f"+{h} {unit}" for h in fc["horizon"]]
+        band = _interval(fc)
+        extra = [f" (rentang {lo:.1f}–{hi:.1f} cm)" for lo, hi in zip(*band)] if band else [""] * len(y)
         colours = [SIAGA_COLOR[s] if (s := siaga_level(v, limits)) in (1, 2, 3) else LEVEL for v in y]
         sizes = [8] * (len(y) - 1) + [10]
         texts = [""] * (len(y) - 1) + [f"{hover[-1]} · {y[-1]:.1f} cm"]
         as_of = fc["as_of"].iloc[0]
         before = actual.loc[:as_of]
+        bx = list(x)
         if not before.empty:
-            x, y, hover = [before.index[-1]] + x, [before.iloc[-1]] + y, ["Sekarang"] + hover
+            x, y, hover, extra = [before.index[-1]] + x, [before.iloc[-1]] + y, ["Sekarang"] + hover, [""] + extra
             colours, sizes, texts = [LEVEL] + colours, [10] + sizes, [""] + texts
+        if band:
+            # rentang kuantil terendah-tertinggi model: menyempit ke titik sekarang, digambar di bawah garis prakiraan
+            lower, upper = band
+            if not before.empty:
+                bx, lower, upper = [before.index[-1]] + bx, [before.iloc[-1]] + lower, [before.iloc[-1]] + upper
+            fig.add_trace(go.Scatter(x=bx, y=upper, mode="lines", line={"width": 0}, hoverinfo="skip",
+                                     showlegend=False, name="Batas atas"))
+            fig.add_trace(go.Scatter(x=bx, y=lower, mode="lines", line={"width": 0}, fill="tonexty",
+                                     fillcolor="rgba(29,95,191,0.14)", hoverinfo="skip", showlegend=False,
+                                     name="Rentang"))
         fig.add_trace(go.Scatter(x=x, y=y, mode="lines+markers+text", name="Prakiraan",
                                  line={"color": LEVEL, "dash": "dot", "width": 2.5},
                                  marker={"size": sizes, "color": colours, "line": {"color": "#ffffff", "width": 2}},
                                  text=texts, textposition="top left", textfont={"size": 13, "color": INK},
-                                 customdata=hover, hovertemplate="%{customdata}: %{y:.1f} cm<extra></extra>",
+                                 customdata=list(zip(hover, extra)),
+                                 hovertemplate="%{customdata[0]}: %{y:.1f} cm%{customdata[1]}<extra></extra>",
                                  cliponaxis=False))
         x_end = fc["forecast_time"].max()
         fig.add_shape(type="rect", xref="x", yref="paper", x0=as_of.to_pydatetime(), x1=x_end.to_pydatetime(),
@@ -407,6 +421,15 @@ def station_figure(levels, forecast, station, unit="jam", limits=None):
     return fig
 
 
+def _interval(fc):
+    """([bawah], [atas]) rentang kuantil per baris forecast (urut fc), atau None kalau ada yang kosong:
+    tabel lama, Prophet, atau bobot MSE tidak punya rentang."""
+    cols = ("predicted_lower_cm", "predicted_upper_cm")
+    if not all(c in fc.columns for c in cols) or fc[list(cols)].isna().to_numpy().any():
+        return None
+    return [float(v) for v in fc[cols[0]]], [float(v) for v in fc[cols[1]]]
+
+
 def _time_ticks(start, end, hourly):
     """Tanda sumbu waktu berbahasa Indonesia: tengah malam diberi tanggal, jam lain hanya jamnya;
     rentang lebih dari dua bulan ditandai per awal bulan."""
@@ -431,7 +454,12 @@ def _y_frame(actual, fc, limits):
     Batas dekat di bawah data (pos yang seharian di atas suatu batas, atau batas negatif Pluit) ikut
     memperlebar dasar sumbu, supaya tandanya tidak tergambar di luar plot, di atas label waktu.
     """
-    ys = list(actual) + (list(fc["predicted_value_cm"]) if not fc.empty else [])
+    ys = list(actual)
+    if not fc.empty:
+        ys += list(fc["predicted_value_cm"])
+        band = _interval(fc)
+        if band:  # band rentang ikut menentukan sumbu supaya tidak terpotong
+            ys += band[0] + band[1]
     if not ys:
         return 0.0, 1.0, []
     lo, hi = min(ys), max(ys)

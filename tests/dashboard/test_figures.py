@@ -198,6 +198,32 @@ def test_station_figure_colours_forecast_points_by_status_and_labels_only_the_en
     assert list(forecast.text) == ["", "", "+3 jam · 23.0 cm"]
 
 
+def _forecast_interval():
+    fc = _forecast()
+    fc["predicted_lower_cm"] = fc["predicted_value_cm"] - 2
+    fc["predicted_upper_cm"] = fc["predicted_value_cm"] + 40
+    return fc
+
+
+def test_station_figure_draws_the_quantile_band_from_now_to_each_horizon():
+    fig = station_figure(_levels(), _forecast_interval(), "A")
+    upper, band = _trace(fig, "Batas atas"), _trace(fig, "Rentang")
+    assert band.fill == "tonexty" and fig.data.index(band) == fig.data.index(upper) + 1
+    assert band.x[0] == upper.x[0] == AS_OF and band.y[0] == upper.y[0] == 13.0  # menyempit ke titik sekarang
+    assert list(band.y[1:]) == [19.0, 21.0] and list(upper.y[1:]) == [61.0, 63.0]
+    assert fig.layout.yaxis.range[1] > 63.0  # band tidak terpotong sumbu
+    forecast = _trace(fig, "Prakiraan")
+    assert forecast.customdata[0][1] == "" and forecast.customdata[2][1] == " (rentang 21.0–63.0 cm)"
+
+
+def test_station_figure_without_interval_draws_no_band():
+    no_values = _forecast_interval().assign(predicted_lower_cm=None, predicted_upper_cm=None)
+    for fc in (_forecast(), no_values):
+        fig = station_figure(_levels(), fc, "A")
+        assert _trace(fig, "Rentang") is None and _trace(fig, "Batas atas") is None
+        assert all(extra == "" for _, extra in _trace(fig, "Prakiraan").customdata)
+
+
 def test_station_figure_uses_indonesian_time_ticks():
     ticks = station_figure(_levels(), _forecast(), "A").layout.xaxis.ticktext
     assert ticks and all(t.endswith(":00") or " " in t for t in ticks)

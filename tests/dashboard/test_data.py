@@ -54,6 +54,16 @@ def test_history_is_read_once_per_station_and_range_within_the_refresh(monkeypat
     assert calls == [("dashboard/station_history", ["A"], 720), ("dashboard/station_history", ["A"], 8760)]
 
 
+def test_forecast_from_a_table_without_interval_columns_gets_empty_ones(monkeypatch):
+    import pandas as pd
+    t = pd.Timestamp("2026-01-01 12:00")
+    old = pd.DataFrame({"model": ["prophet"], "station": ["A"], "horizon": [1], "as_of": [t],
+                        "forecast_time": [t], "predicted_value_cm": [10.0], "generated_at": [t]})
+    monkeypatch.setattr(data, "run_query", lambda *a, **k: old.copy())
+    df = data.load_forecast(None)
+    assert df["predicted_lower_cm"].isna().all() and df["predicted_upper_cm"].isna().all()
+
+
 def test_with_the_background_refresher_a_stale_snapshot_is_served_without_waiting(cache, monkeypatch):
     query, calls = cache
     query([{"v": 1}, {"v": 2}])

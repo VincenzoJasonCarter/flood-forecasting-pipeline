@@ -39,6 +39,7 @@ METADATA_TABLE = f"{_PREFIX}.{_tables['metadata']}"
 MODEL_SELECTION_TABLE = f"{_PREFIX}.{_tables['model_selection']}"
 
 _TIME_COLS = ("as_of", "forecast_time", "generated_at")
+INTERVAL_COLS = ("predicted_lower_cm", "predicted_upper_cm")
 _CACHE_TTL_S = 30
 _QUERY_TIMEOUT_S = 60  # halaman lebih baik cepat menyajikan snapshot lama daripada menunggu 10 menit
 
@@ -61,6 +62,9 @@ def _get_client():
 def load_forecast(client):
     """Forecast run terbaru (as_of terakhir), baris terbaru per (stasiun, horizon); kolom waktu tanpa tz."""
     df = run_query(client, "dashboard/forecast_latest", table=FORECAST_TABLE, timeout=_QUERY_TIMEOUT_S)
+    for col in INTERVAL_COLS:  # batas kuantil; tidak ada di tabel lama, NULL untuk Prophet / bobot MSE
+        if col not in df.columns:
+            df[col] = float("nan")
     for col in _TIME_COLS:
         if df[col].dt.tz is not None:
             df[col] = df[col].dt.tz_convert(None)
