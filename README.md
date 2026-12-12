@@ -365,43 +365,64 @@ When calling `run()` from a notebook, call
 
 ## Training results
 
-Comparison of the four candidates across 8 stations × 3 horizons (1, 3, 12 h
-ahead), read from `gds_datasource.model_comparation_metric_hourly` (the table
-behind the Looker Studio dashboard). The full report, with every plot and the
-complete per-station table, is
-[`notebooks_training/06_Training_Report.ipynb`](notebooks_training/06_Training_Report.ipynb).
+Test-set comparison across 8 stations × 3 horizons (1, 3, 12 h ahead), from
+[`notebooks_training/06_Training_Report.ipynb`](notebooks_training/06_Training_Report.ipynb),
+which has every plot and the full per-station table. The report recomputes
+the metrics from `{model}_predictions_hourly`, inverse-scaled to cm with each
+station's scaler, on the targets every model predicts (measured targets only,
+170,559 across all stations and horizons). Models from the 2026-12-11 retrain
+(event-weighted pinball loss, median as the point forecast).
 
 NSE: higher is better, 1 is perfect, 0 is no better than predicting the mean,
-below 0 is worse than that. RMSE / MAE / sMAPE: lower is better. RMSE and MAE
-are computed on the MinMax-scaled water level (0–1), not in cm.
+below 0 is worse than that. RMSE / MAE: in cm, lower is better. sMAPE is not
+reported: its denominator depends on where the scale puts zero, and Waduk
+Pluit's water level crosses zero (−200 to +30 cm).
 
-| Model | Mean NSE | Median NSE | RMSE | MAE | sMAPE (%) | Best in (of 24) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Prophet | -0.781 | -0.218 | 0.1111 | 0.0909 | 53.3 | 0 |
-| LSTM | 0.728 | 0.842 | 0.0426 | 0.0239 | 12.0 | 3 |
-| **GRU** | **0.741** | 0.841 | **0.0417** | **0.0237** | **11.8** | **18** |
-| TFT | 0.727 | 0.825 | 0.0432 | 0.0242 | 12.0 | 3 |
+Prophet is left out: its predictions come from the preprocessing run before
+2026-11-24 (different test period and scaler), so the report skips it until
+`01_Prophet` is re-run.
 
-Mean NSE by horizon:
+| Model | Mean NSE | Median NSE | RMSE (cm) | MAE (cm) | Best in (of 24) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| LSTM | 0.736 | 0.824 | 10.87 | 5.07 | 7 |
+| **GRU** | **0.738** | **0.830** | **10.84** | **4.97** | **13** |
+| TFT | 0.723 | 0.812 | 11.23 | 5.20 | 4 |
 
-| Model | 1 h | 3 h | 12 h |
-| --- | ---: | ---: | ---: |
-| Prophet | -0.673 | -0.718 | -0.954 |
-| LSTM | 0.935 | 0.810 | 0.438 |
-| GRU | 0.936 | 0.819 | 0.467 |
-| TFT | 0.928 | 0.804 | 0.448 |
+The means above mix the three horizons; quote the per-horizon numbers:
+
+| Model | NSE 1 h | 3 h | 12 h | MAE 1 h | 3 h | 12 h | RMSE 1 h | 3 h | 12 h |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| LSTM | 0.929 | 0.809 | 0.469 | 2.7 | 4.3 | 8.2 | 5.7 | 9.6 | 17.3 |
+| GRU | 0.931 | 0.810 | 0.472 | 2.7 | 4.2 | 8.0 | 5.7 | 9.5 | 17.3 |
+| TFT | 0.921 | 0.798 | 0.451 | 2.7 | 4.3 | 8.6 | 6.2 | 10.0 | 17.5 |
+
+Against persistence (ŷ(t+h) = y(t)), mean over stations; skill score
+SS = 1 − MSE_model / MSE_persistence:
+
+| Horizon | NSE persistence | SS LSTM | SS GRU | SS TFT |
+| --- | ---: | ---: | ---: | ---: |
+| 1 h | 0.929 | −0.02 | 0.02 | −0.22 |
+| 3 h | 0.764 | 0.21 | 0.21 | 0.13 |
+| 12 h | 0.215 | 0.30 | 0.29 | 0.27 |
 
 What the numbers say:
 
-- **GRU is the best by a small margin.** LSTM, GRU and TFT are within about
-  0.015 mean NSE of each other, so the choice between them is not decisive;
-  GRU does win the most station × horizon combinations (18 of 24).
-- **Prophet is far behind** — its NSE is negative at half the stations
-  (Pos Angke Hulu, Pos Cipinang Hulu, Pos Depok, Waduk Pluit), and about -6 at
-  Waduk Pluit at every horizon, which pulls its mean far below its median.
-- **All three neural models lose roughly half their NSE going from 1 h to
-  12 h.** The hardest stations at 12 h are Pos Cipinang Hulu, Pos Krukut Hulu
-  and Waduk Pluit.
+- **LSTM, GRU and TFT are practically tied.** GRU is ahead by 0.002 mean NSE
+  and wins the most station × horizon combinations (13 of 24); TFT trails,
+  mostly at 1 h.
+- **At 1 h the models match persistence.** NSE 0.93 is what copying the last
+  reading already gets, so the 1 h NSE is not evidence of skill on its own.
+- **The gain is at 3 and 12 h**: LSTM and GRU have 21–30% lower MSE than
+  persistence (TFT 13–27%). At 12 h the absolute error is still large
+  (RMSE 17 cm), and Siaga 3 exceedances are under-forecast (POD 0.34–0.40,
+  bias 0.46–0.66, all stations).
+- **Pos Cipinang Hulu and Pos Krukut Hulu drop to NSE 0.06–0.18 at 12 h.**
+  Their water level sits near base level and spikes for a few hours
+  (lag-12 h autocorrelation 0.31 and 0.43; up to 130 cm rise in 1 h), so
+  persistence is below 0 there and no model forecasts a Siaga 3 exceedance
+  12 h ahead. The error in cm stays moderate (MAE about 4.5 and 8–9 cm);
+  the low NSE comes from the small variance. Treat 3 h as the useful
+  horizon for these two stations.
 
 ![Mean metrics per model](docs/images/training_report/01_mean_metrics.png)
 
@@ -411,14 +432,9 @@ What the numbers say:
 
 ![Spread of NSE per model and number of wins](docs/images/training_report/05_consistency.png)
 
-Source-table caveat: it has no column saying whether the metrics come from the
-validation or the test split, so the figures above are reported as-is.
-
-These numbers predate the feature-engineering revision (no `is_rainy_season`,
-rain sums 1/3/6 h only, ΔTMA features) and were computed on every test target,
-including filled ones. After retraining, metrics count only measured targets,
-and notebook 06 adds a persistence baseline (ŷ(t+h) = y(t)), skill score,
-cross-correlation lag and the calendar ablation (`<model>_nocal`).
+Notebook 06 also reports the cross-correlation lag, the calendar ablation
+(`<model>_nocal`) and the Siaga POD/FAR/CSI evaluation
+(`siaga_eval_hourly`).
 
 To refresh after retraining, re-run notebook 06 and re-export its figures to
 `docs/images/training_report/`; the tables above are copied from its output.
