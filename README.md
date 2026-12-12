@@ -453,7 +453,13 @@ To refresh after retraining, re-run notebook 06 and re-export its figures to
    that data — every station + calendar, plus the target station's ΔTMA and
    rain features. Validation/test metrics use measured targets only.
    LSTM, GRU and TFT each train one multi-horizon (MIMO) model per station
-   that predicts every horizon at once, stored with `horizon = NULL`; the
+   that predicts every horizon at once, stored with `horizon = NULL`. They
+   are trained with pinball (quantile) loss on the quantiles in
+   `config/prediction.yaml` (0.1/0.5/0.9): the median is the point forecast
+   (`y_pred`, NSE/RMSE) and [q0.1, q0.9] is an 80% prediction interval
+   (`y_lower`/`y_upper`, scored with PICP/MPIW/pinball). The loss is
+   weighted: targets above the station's Siaga 3 threshold count
+   `EVENT_WEIGHT` times (default 5), and gap-filled targets are left out. The
    direct strategy (one model per station × horizon) is only trained in each
    notebook's experiment section as a comparison. Weights go to
    `{model}_weights_<g>` plus
@@ -467,7 +473,9 @@ To refresh after retraining, re-run notebook 06 and re-export its figures to
    (currently the `_hourly` ones, including `rainfall_hourly`), rebuilds the
    features with the same `preprocessing` functions and the stored
    medians/scalers, runs inference, and inverse-transforms the result back
-   to cm.
+   to cm (`predicted_value_cm` = median, plus `predicted_lower_cm` /
+   `predicted_upper_cm`; older MSE weights still load and leave the bounds
+   empty).
 
 See [docs/architecture.md](docs/architecture.md) for the module-level call
 flow behind each step.
