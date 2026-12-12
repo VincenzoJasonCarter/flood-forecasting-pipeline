@@ -2,8 +2,10 @@
 training since weights are loaded via state_dict.
 
 Setiap arsitektur menerima `n_outputs`: 1 = model direct (satu horizon, output
-(B,)), >1 = model MIMO multi-horizon (output (B, n_outputs), satu kolom per
-horizon, urut sesuai HORIZONS saat training).
+(B,)), >1 = model MIMO multi-horizon (output (B, n_outputs)). Model MIMO
+produksi dilatih dengan pinball loss: n_outputs = len(HORIZONS) *
+len(QUANTILES), kolom j * len(QUANTILES) + k = horizon ke-j, kuantil ke-k.
+Bobot MIMO lama (MSE) punya satu kolom per horizon (n_outputs = len(HORIZONS)).
 """
 
 import torch
@@ -217,17 +219,20 @@ class TFTForecaster(nn.Module):
 
 
 class HorizonOutput(nn.Module):
-    """Satu kolom output model MIMO, supaya bisa dipakai persis seperti model
-    direct: x -> (B,) prediksi untuk satu horizon. Model dasarnya dibagi
-    (bukan disalin) antar horizon."""
+    """Output satu horizon model MIMO: x -> (B,) untuk model titik
+    (n_quantiles=1), atau (B, n_quantiles) untuk model kuantil (blok kolom
+    horizon ke-`index`). Model dasarnya dibagi (bukan disalin) antar horizon."""
 
-    def __init__(self, model, index):
+    def __init__(self, model, index, n_quantiles=1):
         super().__init__()
         self.model = model
         self.index = index
+        self.n_quantiles = n_quantiles
 
     def forward(self, x):
-        return self.model(x)[:, self.index]
+        start = self.index * self.n_quantiles
+        out = self.model(x)[:, start:start + self.n_quantiles]
+        return out.squeeze(-1) if self.n_quantiles == 1 else out
 
 
 TORCH_ARCHITECTURES = {

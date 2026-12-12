@@ -6,7 +6,10 @@ import torch
 
 from prediction import best_model
 from prediction.architectures import TORCH_ARCHITECTURES, HorizonOutput
-from prediction.config import HORIZONS
+from prediction.config import HORIZONS, Q_MEDIAN, QUANTILES
+from prediction.inference import forecast_torch
+
+N_Q = len(QUANTILES)
 
 META = {
     "feature_cols": ["A", "B", "cal"],
@@ -37,6 +40,23 @@ def test_horizon_output_selects_one_column():
         full = model(x)
         for j in range(3):
             assert torch.equal(HorizonOutput(model, j)(x), full[:, j])
+
+
+def test_quantiles_config_has_median():
+    assert QUANTILES == sorted(QUANTILES) and QUANTILES[Q_MEDIAN] == 0.5
+
+
+def test_horizon_output_selects_quantile_block():
+    # Layout output MIMO kuantil: kolom j * N_Q + k = horizon ke-j, kuantil ke-k.
+    torch.manual_seed(0)
+    model = TORCH_ARCHITECTURES["gru"](4, n_outputs=3 * N_Q).eval()
+    x = torch.randn(2, 12, 4)
+    with torch.no_grad():
+        full = model(x)
+        for j in range(3):
+            out = HorizonOutput(model, j, n_quantiles=N_Q)(x)
+            assert out.shape == (2, N_Q)
+            assert torch.equal(out, full[:, j * N_Q:(j + 1) * N_Q])
 
 
 @pytest.fixture
@@ -81,6 +101,69 @@ def test_load_mimo_weights_rejects_mismatched_horizons(fake_bq):
 
     with pytest.raises(RuntimeError, match="HORIZONS"):
         best_model.load_torch_models(client=None, model_name="tft")
+
+
+@pytest.mark.parametrize("architecture", sorted(TORCH_ARCHITECTURES))
+def test_load_quantile_mimo_weights(fake_bq, architecture):
+    torch.manual_seed(0)
+    mimo = TORCH_ARCHITECTURES[architecture](4, n_outputs=len(HORIZONS) * N_Q).eval()
+    fake_bq["rows"] = pd.DataFrame({"station": ["A"], "horizon": pd.array([None], dtype="Int64"),
+                                    "weights": [_blob(mimo)]})
+
+    models = best_model.load_torch_models(client=None, model_name=architecture)
+
+    x = torch.randn(1, 12, 4)
+    with torch.no_grad():
+        expected = mimo(x)
+        for j, h in enumerate(HORIZONS):
+            out = models["A"][h](x)
+            assert out.shape == (1, N_Q)
+            assert torch.allclose(out, expected[:, j * N_Q:(j + 1) * N_Q])
+
+
+def test_load_point_mimo_weights_still_supported(fake_bq):
+    # Bobot MIMO lama (MSE, satu nilai per horizon) tetap bisa dimuat sampai dilatih ulang.
+    torch.manual_seed(0)
+    mimo = TORCH_ARCHITECTURES["lstm"](4, n_outputs=len(HORIZONS)).eval()
+    fake_bq["rows"] = pd.DataFrame({"station": ["A"], "horizon": pd.array([None], dtype="Int64"),
+                                    "weights": [_blob(mimo)]})
+
+    models = best_model.load_torch_models(client=None, model_name="lstm")
+
+    x = torch.randn(1, 12, 4)
+    with torch.no_grad():
+        for j, h in enumerate(HORIZONS):
+            assert torch.allclose(models["A"][h](x), mimo(x)[:, j])
+
+
+class _Const(torch.nn.Module):
+    def __init__(self, values):
+        super().__init__()
+        self.values = torch.tensor([values], dtype=torch.float32)
+
+    def forward(self, x):
+        return self.values.squeeze(-1) if self.values.shape[-1] == 1 else self.values
+
+
+def _scaled_frame(n=12):
+    idx = pd.date_range("2026-01-01", periods=n, freq="h")
+    return pd.DataFrame({"a": range(n)}, index=idx, dtype=float)
+
+
+def test_forecast_torch_quantile_returns_sorted_median_and_bounds():
+    # Kuantil yang bersilangan diurutkan dulu: median = nilai tengah, batas = min/max.
+    crossed = [0.1 * k for k in range(N_Q, 0, -1)]   # urutan terbalik
+    df = _scaled_frame()
+    as_of, forecast_time, median, lower, upper = forecast_torch(_Const(crossed), df, 12, 3, "cpu")
+    expected = sorted(crossed)
+    assert as_of == df.index[-1] and forecast_time == df.index[-1] + pd.Timedelta(hours=3)
+    assert median == pytest.approx(expected[Q_MEDIAN])
+    assert (lower, upper) == (pytest.approx(expected[0]), pytest.approx(expected[-1]))
+
+
+def test_forecast_torch_point_model_has_no_bounds():
+    _, _, median, lower, upper = forecast_torch(_Const([0.42]), _scaled_frame(), 12, 1, "cpu")
+    assert median == pytest.approx(0.42) and lower is None and upper is None
 
 
 def test_load_direct_weights_still_supported(fake_bq):

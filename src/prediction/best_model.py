@@ -1,10 +1,11 @@
 """Pick the best model (`model_selection`) and load its trained weights from BigQuery.
 
 - Prophet        -> satu model per stasiun (horizon tidak relevan).
-- LSTM/GRU       -> satu model PyTorch per (stasiun, horizon) (strategi direct).
-- TFT            -> satu model PyTorch MIMO per stasiun yang memprediksi semua
+- LSTM/GRU/TFT   -> satu model PyTorch MIMO per stasiun yang memprediksi semua
                     HORIZONS sekaligus; baris bobotnya punya horizon = NULL.
-                    Bobot direct lama (horizon terisi) tetap bisa dimuat.
+                    Model pinball mengeluarkan QUANTILES per horizon; bobot MIMO
+                    lama (MSE, satu nilai per horizon) dan bobot direct lama
+                    (horizon terisi) tetap bisa dimuat.
   Jumlah fitur input per stasiun diambil dari metadata (fitur hujan per DAS).
 - Akhiran "_norain" (mis. "lstm_norain") = varian ablation tanpa fitur hujan.
 """
@@ -19,7 +20,7 @@ import torch
 from bq import run_query, scalar_param
 
 from .architectures import DEVICE, TORCH_ARCHITECTURES, HorizonOutput
-from .config import HORIZONS, MODEL_SELECTION_TABLE, weights_table
+from .config import HORIZONS, MODEL_SELECTION_TABLE, QUANTILES, weights_table
 from .data import load_metadata
 from .features import feature_cols_for, split_model_name
 
@@ -53,6 +54,21 @@ def load_prophet_models(client, model_name="prophet", station=None):
     return models
 
 
+def _mimo_quantiles(state, model_name, station):
+    """Jumlah kuantil per horizon pada bobot MIMO, dari ukuran layer output:
+    len(HORIZONS) * len(QUANTILES) = model pinball, len(HORIZONS) = model MSE lama."""
+    n_out = next(state[k].shape[0] for k in ("fc.weight", "head.weight") if k in state)
+    if n_out == len(HORIZONS) * len(QUANTILES):
+        return len(QUANTILES)
+    if n_out == len(HORIZONS):
+        return 1
+    raise RuntimeError(
+        f"Bobot MIMO {model_name} ({station}) punya {n_out} output, tidak cocok dengan "
+        f"HORIZONS={HORIZONS} x QUANTILES={QUANTILES} di config/prediction.yaml; horizon dan "
+        f"kuantil saat training harus sama (dan urutannya)."
+    )
+
+
 def load_torch_models(client, model_name, station=None, horizon=None):
     architecture, use_rain, use_calendar_extra = split_model_name(model_name)
     metadata = load_metadata(client)
@@ -70,23 +86,17 @@ def load_torch_models(client, model_name, station=None, horizon=None):
         station = row["station"]
         n_features = len(feature_cols_for(metadata, station, use_rain, use_calendar_extra))
         mimo = pd.isna(row["horizon"])   # NULL = satu model MIMO untuk semua HORIZONS
-        model = build_model(n_features, n_outputs=len(HORIZONS) if mimo else 1).to(DEVICE)
-        try:
-            model.load_state_dict(torch.load(io.BytesIO(row["weights"]), map_location=DEVICE))
-        except RuntimeError as exc:
-            if not mimo:
-                raise
-            raise RuntimeError(
-                f"Bobot MIMO {model_name} ({station}) tidak cocok dengan HORIZONS={HORIZONS} "
-                f"di config/prediction.yaml; horizon saat training harus sama (dan urutannya)."
-            ) from exc
+        state = torch.load(io.BytesIO(row["weights"]), map_location=DEVICE)
+        n_quantiles = _mimo_quantiles(state, model_name, station) if mimo else 1
+        model = build_model(n_features, n_outputs=len(HORIZONS) * n_quantiles if mimo else 1).to(DEVICE)
+        model.load_state_dict(state)
         model.eval()
 
         by_horizon = models.setdefault(station, {})
         if mimo:
             for j, h in enumerate(HORIZONS):
                 if horizon is None or h == horizon:
-                    by_horizon[h] = HorizonOutput(model, j).eval()
+                    by_horizon[h] = HorizonOutput(model, j, n_quantiles=n_quantiles).eval()
         else:
             by_horizon[int(row["horizon"])] = model
 

@@ -1,9 +1,9 @@
 """Constants shared across the prediction package.
 
-Project/dataset/table paths, granularity, LOOKBACK dan HORIZONS datang dari
-config/prediction.yaml. LOOKBACK/HORIZONS (dalam langkah waktu granularity
-tsb.) harus selaras dengan hyperparameter yang dipakai saat training
-(notebooks_training/02-04).
+Project/dataset/table paths, granularity, LOOKBACK, HORIZONS dan QUANTILES
+datang dari config/prediction.yaml. LOOKBACK/HORIZONS (dalam langkah waktu
+granularity tsb.) dan QUANTILES harus selaras dengan hyperparameter yang
+dipakai saat training (notebooks_training/02-04).
 """
 
 import pandas as pd
@@ -24,6 +24,12 @@ if GRANULARITY not in _config["model"]:
 _model = _config["model"][GRANULARITY]
 HORIZONS = [int(h) for h in _model["horizons"]]
 LOOKBACK = int(_model["lookback"])
+# Kuantil output model MIMO (pinball loss), urut naik; median = prediksi titik.
+QUANTILES = [float(q) for q in _model["quantiles"]]
+if QUANTILES != sorted(QUANTILES) or 0.5 not in QUANTILES:
+    raise ValueError(f"model.{GRANULARITY}.quantiles di config/prediction.yaml harus urut naik "
+                     f"dan memuat 0.5, bukan {QUANTILES}")
+Q_MEDIAN = QUANTILES.index(0.5)
 TIME_STEP = pd.Timedelta(**_model["step"])
 
 _tables = _config["tables"]
