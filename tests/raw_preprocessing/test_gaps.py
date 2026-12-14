@@ -32,3 +32,18 @@ def test_fill_gaps_leaves_middle_of_long_gap_nan():
 
     # interpolate + ffill fill 2 each from the left, bfill fills 2 from the right.
     assert filled["Pos A"].isna().sum() == 4
+
+
+def test_observed_flags_mark_raw_values_before_gap_filling():
+    from raw_preprocessing.config import observed_col
+    from raw_preprocessing.gaps import observed_flags
+
+    index = pd.date_range("2024-01-01", periods=4, freq="h")
+    df = pd.DataFrame({"Pos A": [10.0, np.nan, np.nan, 40.0], "Pos B": [1.0] * 4}, index=index)
+    flags = observed_flags(df)
+
+    assert flags.columns.tolist() == [observed_col("Pos A"), observed_col("Pos B")]
+    assert flags[observed_col("Pos A")].tolist() == [1, 0, 0, 1]
+    assert flags[observed_col("Pos B")].tolist() == [1, 1, 1, 1]
+    # fill_gaps mengisi nilai, tapi flag tetap menandai jam yang diisi
+    assert fill_gaps(df)["Pos A"].notna().all()

@@ -26,7 +26,32 @@ START_DATE = str(_api["start_date"])
 # Harus identik dengan preprocessing.config.CALENDAR_COLS — preprocessing
 # memakai daftar ini untuk memisahkan kolom stasiun dari kolom kalender.
 # Di output daily `hour` selalu 0, tapi tetap ada supaya skema kolomnya sama.
-CALENDAR_COLS = ["hour", "month", "day_of_week", "is_weekend", "is_holiday", "is_rainy_season"]
+CALENDAR_COLS = ["hour", "month", "day_of_week", "is_weekend", "is_holiday"]
+
+# Kolom yang pernah ada di station_features tapi sudah dihapus. `is_rainy_season`
+# terbalik (1 = kemarau Mei-Okt) dan redundan dengan `month`.
+LEGACY_CALENDAR_COLS = ["is_rainy_season"]
+
+# Flag observasi per stasiun: kolom "<stasiun>__obs" = 1 kalau nilai TMA di jam
+# itu hasil pengukuran, 0 kalau diisi (interpolasi/ffill/bfill fill_gaps, atau
+# NaN yang nanti diisi median di preprocessing). Dipakai untuk mengevaluasi
+# model hanya pada target hasil pengukuran. Harus identik dengan
+# preprocessing.config.OBSERVED_SUFFIX.
+OBSERVED_SUFFIX = "__obs"
+
+
+def observed_col(station):
+    return f"{station}{OBSERVED_SUFFIX}"
+
+
+def is_observed_col(col):
+    return col.endswith(OBSERVED_SUFFIX)
+
+
+def station_columns(columns):
+    """Kolom TMA stasiun: bukan kalender dan bukan flag observasi."""
+    return [c for c in columns if c not in CALENDAR_COLS and c not in LEGACY_CALENDAR_COLS
+            and not is_observed_col(c)]
 
 # Mode incremental meng-crawl ulang N hari terakhir yang sudah ada di output
 # dan mengganti baris-barisnya: jam-jam terakhir biasanya belum lengkap

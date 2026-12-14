@@ -5,9 +5,10 @@ import logging
 import pandas as pd
 
 from .bigquery_io import authenticate, get_client, load_rainfall_cells, load_station_features
-from .config import (GRANULARITIES, GRANULARITY, RAIN_ACCUM_HOURS, RAIN_ENABLED, RAIN_RANKING_PATH, RAIN_TABLE,
-                     RAIN_TOP_CELLS, table_id)
-from .features import apply_rain_scalers, encode_calendar, fit_rain_scalers, rain_features, top_cells_by_station
+from .config import (DELTA_ENABLED, DELTA_HOURS, DELTA_UPSTREAM, GRANULARITIES, GRANULARITY, OBSERVED_SUFFIX,
+                     RAIN_ACCUM_HOURS, RAIN_ENABLED, RAIN_RANKING_PATH, RAIN_TABLE, RAIN_TOP_CELLS, table_id)
+from .features import (CALENDAR_FEATURE_COLS, apply_rain_scalers, delta_features, delta_sources, encode_calendar,
+                       fit_rain_scalers, rain_features, top_cells_by_station)
 from .imputation import compute_hourly_medians, fill_nan_hourly_median
 from .metadata import build_metadata
 from .scaling import apply_scalers, fit_scalers, to_bq_column
@@ -30,6 +31,16 @@ def _rain_cells(station_cols):
     return {s: cells[s] for s in station_cols if s in cells}
 
 
+def _observed_cols(df_fe, station_cols):
+    """{stasiun: kolom flag observasi di station_features} (output raw_preprocessing)."""
+    cols = {s: f"{s}{OBSERVED_SUFFIX}" for s in station_cols}
+    missing = [c for c in cols.values() if c not in df_fe.columns]
+    if missing:
+        raise RuntimeError(f"Flag observasi {missing} tidak ada di station_features (versi lama). "
+                           f"Bangun ulang dengan full crawl: `make raw-preprocess-bq`.")
+    return cols
+
+
 def run(granularity=GRANULARITY):
     if granularity not in GRANULARITIES:
         raise ValueError(f"granularity harus salah satu dari {GRANULARITIES}, bukan {granularity!r}")
@@ -42,6 +53,7 @@ def run(granularity=GRANULARITY):
     logger.info("Stations : %s", station_cols)
     logger.info("NaN total: %s", f"{df_fe[station_cols].isna().sum().sum():,}")
 
+    observed_cols = _observed_cols(df_fe, station_cols)
     df_train_raw, df_val_raw, df_test_raw = split_data(df_fe)
     n = len(df_fe)
     for label, part in (("Train", df_train_raw), ("Val", df_val_raw), ("Test", df_test_raw)):
@@ -61,12 +73,15 @@ def run(granularity=GRANULARITY):
                  df_val_raw[station_cols].isna().sum().sum() +
                  df_test_raw[station_cols].isna().sum().sum())
     logger.info("Total NaN tersisa: %s", total_nan)
+    for label, part in (("Train", df_train_raw), ("Val", df_val_raw), ("Test", df_test_raw)):
+        filled = {s: int((part[c] == 0).sum()) for s, c in observed_cols.items()}
+        logger.info("%-5s : nilai isian (bukan pengukuran, tidak dievaluasi) per stasiun: %s", label, filled)
 
     scalers = fit_scalers(df_train_raw, station_cols)
 
-    df_train = encode_calendar(apply_scalers(df_train_raw, scalers, station_cols))
-    df_val = encode_calendar(apply_scalers(df_val_raw, scalers, station_cols))
-    df_test = encode_calendar(apply_scalers(df_test_raw, scalers, station_cols))
+    df_train = encode_calendar(apply_scalers(df_train_raw, scalers, station_cols), CALENDAR_FEATURE_COLS)
+    df_val = encode_calendar(apply_scalers(df_val_raw, scalers, station_cols), CALENDAR_FEATURE_COLS)
+    df_test = encode_calendar(apply_scalers(df_test_raw, scalers, station_cols), CALENDAR_FEATURE_COLS)
     for label, part in (("Train", df_train), ("Val", df_val), ("Test", df_test)):
         logger.info("%-5s range: %.4f – %.4f", label, part[station_cols].min().min(), part[station_cols].max().max())
 
@@ -75,6 +90,22 @@ def run(granularity=GRANULARITY):
     # disimpan di preprocessing_metadata agar notebook model bisa memetakan
     # baliknya.
     column_map = {station: to_bq_column(station) for station in station_cols}
+    # Flag observasi ikut ke preprocessed_data dengan nama kolom BigQuery yang valid.
+    observed_bq = {station: to_bq_column(col) for station, col in observed_cols.items()}
+    bq_columns = {**column_map, **{observed_cols[s]: observed_bq[s] for s in station_cols}}
+
+    delta_src, delta_cols = {}, {}
+    if DELTA_ENABLED and granularity != "hourly":
+        logger.info("Fitur ΔTMA hanya untuk granularity hourly; dilewati.")
+    elif DELTA_ENABLED:
+        delta_src = delta_sources(station_cols, DELTA_UPSTREAM)
+        # Di seluruh histori sekaligus (seperti hujan): selisih di awal val/test
+        # memakai jam terakhir periode sebelumnya.
+        scaled_all = pd.concat([df_train, df_val, df_test])
+        features, delta_cols = delta_features(scaled_all, delta_src, DELTA_HOURS, column_map)
+        df_train, df_val, df_test = (d.join(features) for d in (df_train, df_val, df_test))
+        for station, cols in delta_cols.items():
+            logger.info("  ΔTMA %s: %s", station, cols)
 
     rain_cells, rain_cols = {}, {}
     if RAIN_ENABLED and granularity != "hourly":
@@ -95,12 +126,16 @@ def run(granularity=GRANULARITY):
         for station, cols in rain_cols.items():
             logger.info("  %s: %d sel -> %s", station, len(rain_cells[station]), cols)
 
-    save_preprocessed_data(client, df_train, df_val, df_test, column_map,
+    save_preprocessed_data(client, df_train, df_val, df_test, bq_columns,
                            table_id("preprocessed_data", granularity))
 
     saved_at = pd.Timestamp.now(tz="UTC").tz_localize(None)
     metadata = build_metadata(station_cols, column_map, hourly_medians, granularity,
-                              rain_cells, rain_cols, RAIN_ACCUM_HOURS if rain_cols else ())
+                              rain_cells, rain_cols, RAIN_ACCUM_HOURS if rain_cols else (),
+                              calendar_feature_cols=CALENDAR_FEATURE_COLS,
+                              delta_hours=DELTA_HOURS if delta_cols else (),
+                              delta_sources_by_station=delta_src, delta_cols_by_station=delta_cols,
+                              observed_cols=observed_bq)
     save_metadata(client, metadata, saved_at, table_id("metadata", granularity))
     save_scalers(client, scalers, saved_at, table_id("scalers", granularity))
 

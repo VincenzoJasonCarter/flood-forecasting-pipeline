@@ -8,7 +8,9 @@ Alur:
    training), scale, kalender sin/cos, dan fitur hujan per stasiun dari
    `rainfall_hourly`.
 3. Jalankan model per stasiun x horizon, dengan kolom fitur stasiun target
-   -> prediksi dalam ruang scaled.
+   -> prediksi dalam ruang scaled. Model kuantil: median = prediksi titik,
+   kuantil terendah/tertinggi = batas interval (kosong untuk Prophet dan
+   bobot MSE lama).
 4. Inverse-transform ke satuan asli (cm).
 5. (opsional) simpan hasil ke BigQuery `forecast_output`.
 """
@@ -35,7 +37,7 @@ def forecast_latest(station=None, horizons=None, client=None, write_bq=False):
     horizons = horizons or HORIZONS
 
     models, model_name = load_best_model(client=client, station=station)
-    architecture, use_rain = split_model_name(model_name)
+    architecture, use_rain, use_calendar_extra = split_model_name(model_name)
     df_scaled, metadata, scalers = load_recent_scaled(client, lookback=LOOKBACK, use_rain=use_rain)
 
     generated_at = pd.Timestamp.now(tz="UTC").tz_localize(None)
@@ -51,19 +53,23 @@ def forecast_latest(station=None, horizons=None, client=None, write_bq=False):
                     "model": model_name, "station": target, "horizon": h,
                     "as_of": as_of, "forecast_time": forecast_time,
                     "predicted_value_cm": inverse_transform(scalers[target], pred_scaled),
+                    "predicted_lower_cm": None, "predicted_upper_cm": None,
                     "generated_at": generated_at,
                 })
     elif architecture in TORCH_MODEL_NAMES:
         for target, by_horizon in models.items():
-            cols = feature_cols_for(metadata, target, use_rain)
+            cols = feature_cols_for(metadata, target, use_rain, use_calendar_extra)
             for h, model in by_horizon.items():
                 if h not in horizons:
                     continue
-                as_of, forecast_time, pred_scaled = forecast_torch(model, df_scaled[cols], LOOKBACK, h, DEVICE)
+                as_of, forecast_time, median, lower, upper = forecast_torch(
+                    model, df_scaled[cols], LOOKBACK, h, DEVICE)
+                to_cm = lambda v: None if v is None else inverse_transform(scalers[target], v)
                 rows.append({
                     "model": model_name, "station": target, "horizon": h,
                     "as_of": as_of, "forecast_time": forecast_time,
-                    "predicted_value_cm": inverse_transform(scalers[target], pred_scaled),
+                    "predicted_value_cm": to_cm(median),
+                    "predicted_lower_cm": to_cm(lower), "predicted_upper_cm": to_cm(upper),
                     "generated_at": generated_at,
                 })
     else:

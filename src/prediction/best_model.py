@@ -1,8 +1,12 @@
 """Pick the best model (`model_selection`) and load its trained weights from BigQuery.
 
 - Prophet        -> satu model per stasiun (horizon tidak relevan).
-- LSTM/GRU/TFT   -> satu model PyTorch per (stasiun, horizon), dengan jumlah
-                    fitur input per stasiun dari metadata (fitur hujan per DAS).
+- LSTM/GRU/TFT   -> satu model PyTorch MIMO per stasiun yang memprediksi semua
+                    HORIZONS sekaligus; baris bobotnya punya horizon = NULL.
+                    Model pinball mengeluarkan QUANTILES per horizon; bobot MIMO
+                    lama (MSE, satu nilai per horizon) dan bobot direct lama
+                    (horizon terisi) tetap bisa dimuat.
+  Jumlah fitur input per stasiun diambil dari metadata (fitur hujan per DAS).
 - Akhiran "_norain" (mis. "lstm_norain") = varian ablation tanpa fitur hujan.
 """
 
@@ -10,12 +14,13 @@ import io
 import logging
 import pickle
 
+import pandas as pd
 import torch
 
 from bq import run_query, scalar_param
 
-from .architectures import DEVICE, TORCH_ARCHITECTURES
-from .config import MODEL_SELECTION_TABLE, weights_table
+from .architectures import DEVICE, TORCH_ARCHITECTURES, HorizonOutput
+from .config import HORIZONS, MODEL_SELECTION_TABLE, QUANTILES, weights_table
 from .data import load_metadata
 from .features import feature_cols_for, split_model_name
 
@@ -29,7 +34,10 @@ def get_best_model_name(client):
             f"{MODEL_SELECTION_TABLE} kosong — belum ada hasil model selection tersimpan."
         )
     best = row.iloc[0]
-    logger.info("Best model: '%s' (%s=%.4f)", best["best_model"], best["selection_metric"], best["mean_value"])
+    # tabel baru menyimpan median_value, tabel lama mean_value; nilainya hanya untuk log
+    stat = next((c for c in ("median_value", "mean_value") if c in best.index), None)
+    logger.info("Best model: '%s' (%s %s=%s)", best["best_model"], best["selection_metric"],
+                stat or "value", best[stat] if stat else "?")
     return best["best_model"]
 
 
@@ -46,8 +54,23 @@ def load_prophet_models(client, model_name="prophet", station=None):
     return models
 
 
+def _mimo_quantiles(state, model_name, station):
+    """Jumlah kuantil per horizon pada bobot MIMO, dari ukuran layer output:
+    len(HORIZONS) * len(QUANTILES) = model pinball, len(HORIZONS) = model MSE lama."""
+    n_out = next(state[k].shape[0] for k in ("fc.weight", "head.weight") if k in state)
+    if n_out == len(HORIZONS) * len(QUANTILES):
+        return len(QUANTILES)
+    if n_out == len(HORIZONS):
+        return 1
+    raise RuntimeError(
+        f"Bobot MIMO {model_name} ({station}) punya {n_out} output, tidak cocok dengan "
+        f"HORIZONS={HORIZONS} x QUANTILES={QUANTILES} di config/prediction.yaml; horizon dan "
+        f"kuantil saat training harus sama (dan urutannya)."
+    )
+
+
 def load_torch_models(client, model_name, station=None, horizon=None):
-    architecture, use_rain = split_model_name(model_name)
+    architecture, use_rain, use_calendar_extra = split_model_name(model_name)
     metadata = load_metadata(client)
     build_model = TORCH_ARCHITECTURES[architecture]
 
@@ -60,11 +83,25 @@ def load_torch_models(client, model_name, station=None, horizon=None):
 
     models = {}
     for _, row in rows.iterrows():
-        n_features = len(feature_cols_for(metadata, row["station"], use_rain))
-        model = build_model(n_features).to(DEVICE)
-        model.load_state_dict(torch.load(io.BytesIO(row["weights"]), map_location=DEVICE))
+        station = row["station"]
+        n_features = len(feature_cols_for(metadata, station, use_rain, use_calendar_extra))
+        mimo = pd.isna(row["horizon"])   # NULL = satu model MIMO untuk semua HORIZONS
+        state = torch.load(io.BytesIO(row["weights"]), map_location=DEVICE)
+        n_quantiles = _mimo_quantiles(state, model_name, station) if mimo else 1
+        model = build_model(n_features, n_outputs=len(HORIZONS) * n_quantiles if mimo else 1).to(DEVICE)
+        model.load_state_dict(state)
         model.eval()
-        models.setdefault(row["station"], {})[int(row["horizon"])] = model
+
+        by_horizon = models.setdefault(station, {})
+        if mimo:
+            for j, h in enumerate(HORIZONS):
+                if horizon is None or h == horizon:
+                    by_horizon[h] = HorizonOutput(model, j, n_quantiles=n_quantiles).eval()
+        else:
+            by_horizon[int(row["horizon"])] = model
+
+    if not any(models.values()):
+        raise RuntimeError(f"Tidak ada model {model_name} untuk horizon={horizon!r} (HORIZONS={HORIZONS}).")
     return models
 
 
@@ -81,7 +118,7 @@ def load_best_model(client=None, station=None, horizon=None):
         client = get_client()
 
     model_name = get_best_model_name(client)
-    architecture, _ = split_model_name(model_name)
+    architecture, _, _ = split_model_name(model_name)
 
     if architecture == "prophet":
         if horizon is not None:

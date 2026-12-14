@@ -37,6 +37,7 @@ packaged as the `src/` pipeline. How the candidates compared is summarised in
     ├── rainfall/            # Open-Meteo -> rainfall_hourly (rain per grid cell) + per-station cell ranking
     ├── preprocessing/       # one-time setup: station_features -> train/val/test, scalers, metadata
     ├── prediction/          # forecast pipeline: best model + latest data -> forecast (cm)
+    ├── dashboard/           # Dash app: latest forecast_output + recent water levels (make dashboard)
     ├── load_best_model.py   # CLI: inspect/load the current best model's weights
     └── predict.py           # CLI: run the full forecast pipeline
 ```
@@ -107,6 +108,136 @@ uv run python main.py --write-bq        # also persist to tables.forecast_output
 uv run python main.py --csv forecast.csv
 ```
 
+Dashboard: `make predict-bq` appends the forecast to `forecast_output_<g>`
+(the hourly Cloud Run job does the same when `RUN_PREDICT=true`), and
+`make dashboard` serves a Dash app on http://127.0.0.1:8050 that reads the
+latest forecast per station/horizon from that table plus the recent
+`station_features_<g>` water levels, `rainfall_<g>` per grid cell, and the model
+in use (`model_selection_<g>`, and the rain cells per station from
+`preprocessing_metadata_<g>`). Rain and model info are optional: if they fail to
+load, the page shows a dash there and keeps going. It never runs the model
+itself, and re-reads BigQuery every `refresh_seconds` (`config/dashboard.yaml`)
+or when "Muat ulang" is pressed. Dash lives in the separate `dashboard`
+dependency group, so the job image doesn't carry it.
+
+The page opens with a summary strip (worst Siaga status within the forecast
+horizon, current status, 24 h catchment rain, age of the data, model), then a
+drawn map of the five Jakarta cities, with Depok, Tangerang and Tangerang
+Selatan paler around them (OpenStreetMap boundaries bundled as
+`src/dashboard/kota.geojson`, so no map tiles are needed) and one dot per
+station; Katulampa, south of the drawn area, sits on its bottom edge with an
+arrow and its distance. Inside the cities the map draws the kecamatan boundaries
+and each station's river, and a dotted line follows the river from each
+upstream station to the city; the selected station's river is drawn bold and
+the kecamatan downstream of it are shaded (hover a shaded kecamatan for its
+kelurahan). The API gives no station coordinates, so the dots are approximate:
+Katulampa is the OSM weir, Depok the Panus bridge (the Ciliwung monitoring post,
+[Republika, 9 Jan 2020](https://news.republika.co.id/berita/q3uelu384/debit-air-sungai-ciliwung-naik-hingga-190-cm)),
+and the other upstream stations sit on their river inside the area the BPBD
+guide names for them (p. 10), so they are right to the kelurahan, not the
+building. Beside the map,
+the selected station's panel shows its level now and 24 h rain in its model
+cells, draws its level as a smoothed area with the forecast dotted on from the
+latest reading and the nearby Siaga limits marked on the right edge, and lists
+its limits, forecast changes and downstream kecamatan/kelurahan underneath.
+Clicking a dot on the map switches
+the panel. Below, a full-width status board lists the stations grouped by aliran
+(Tengah, Barat, Timur; upstream to downstream) with the level now and at
++1/+3/+12 jam, each cell tinted by its Siaga status (3 yellow, 2 orange, 1 red);
+clicking a row also picks the station. The Sekarang / +1 / +3 / +12 jam filter
+picks which status the map dots and the board's highlighted column show.
+"Unduh laporan PDF" in the top bar (or "Laporan lengkap (PDF)" on the Laporan
+singkat card above the map) downloads an A4 PDF report of the same snapshot,
+built with ReportLab in the dashboard's typeface (Geist, bundled in
+`src/dashboard/fonts/` under the SIL OFL): the headline
+finding, a "Perlu perhatian" list of the stations that need attention, each with
+the signals that put it there (Siaga status forecast to rise, forecast peak or
+recent trend up by at least `rise_threshold_cm`, close to the next Siaga limit,
+heavy rain in its model cells, an upstream station in the same aliran rising),
+a suggested action for its worst status and its downstream kelurahan, then a table of all stations and the
+data caveats (stale data, missing forecasts or limits). The thresholds and the
+action texts are under `laporan:` in `config/dashboard.yaml`; the actions are
+summarised from BPBD DKI Jakarta's *Pedoman Pengendalian Banjir bagi OPD, Lembaga
+Usaha & Relawan* (2020). That guide triggers the same preparations for Siaga 2 and
+Siaga 1 at a water gate, so splitting them into preparation (Siaga 2) and evacuation
+(Siaga 1) is this project's reading of it.
+Station positions are **approximate** coordinates in `config/dashboard.yaml`
+(`stations:`); edit them there. The Geist font loads from the internet in the
+viewer's browser.
+
+Siaga limits (`siaga:` per station in the same file) come from the "Status Siaga
+Pintu Air" table in the same BPBD guide (p. 9). The table writes ranges (Katulampa:
+Siaga III 80-149), but the sisteminformasibanjir API gives the lower status at
+exactly the limit (80 cm at Katulampa is always Normal), so a level must be
+strictly above the limit. Checked against the `status_siaga` field the API returns
+with every reading, 2021-01-16 to 2026-11-02 (385,646 readings), this reproduces
+the API's status for every reading at all eight stations.
+
+Downstream areas ("wilayah hilir") are an **estimate**, not an official BPBD list
+(none is published as data). `make wilayah` (`src/dashboard/build_wilayah.py`)
+rebuilds them from OpenStreetMap through the Overpass API and writes
+`src/dashboard/kota.geojson` (the five cities, dissolved from the kecamatan below,
+plus Depok, Tangerang and Tangerang Selatan cut to the map frame),
+`kecamatan.geojson` (42 mainland kecamatan), `sungai.geojson` (each station's
+river inside DKI, plus the upstream reach from each station's dot, found by
+walking the OSM waterway network downstream) and `hilir.json` (kelurahan per
+station, upstream first). These four files are derived from OpenStreetMap,
+© OpenStreetMap contributors, and are therefore under the ODbL 1.0. A river is
+the OSM ways named after it, joined through unnamed segments in flow direction,
+plus the upstream reach, clipped to DKI from the station's latitude northwards
+(the rivers flow north, so Krukut Hulu in Ciganjur leaves out Cipedak upstream of
+it) and buffered by 300 m. Kelurahan touching that buffer count as downstream. Ciliwung stops at PA Manggarai and
+Krukut at PA Karet, the gates the BPBD guide gives as their destination (p. 10);
+past those gates the gate's own status applies. Pesanggrahan and Angke run to the
+sea through Cengkareng Drain. Waduk Pluit uses the reservoir plus 300 m. The build
+checks the result against the kelurahan BPBD named in its early warnings, as quoted
+in the press:
+
+| River | BPBD warning used | Kelurahan covered |
+|---|---|---|
+| Ciliwung (Katulampa, Depok) | [detik, 11 Oct 2022](https://news.detik.com/berita/d-6342287/katulampa-siaga-3-warga-di-11-daerah-dki-ini-harap-waspada-banjir); [Kontan, 24 Feb 2014](https://nasional.kontan.co.id/news/katulampa-siaga-iii-8-kelurahan-diimbau-waspada) | 12 of 12 |
+| Pesanggrahan | [Medcom, 31 Dec 2023](https://www.medcom.id/nasional/metro/xkEoYxDN-tinggi-muka-air-di-pos-pantau-pesanggrahan-siaga-3) | 19 of 19 |
+| Angke | [iNews, 6 Feb 2021](https://www.inews.id/news/megapolitan/peringatan-dini-banjir-di-jakarta-warga-bantaran-sungai-diminta-waspada/all); [Republika, 5 Feb 2021](https://daerah.republika.co.id/berita/qo1gfh330/bpbd-dki-ingatkan-warga-sepanjang-bantaran-sungai) | 7 of 8 (misses Cengkareng Barat) |
+| Sunter | [Medcom, 3 Dec 2022](https://www.medcom.id/nasional/metro/4KZP3Yqb-bpbd-dki-minta-21-wilayah-antisipasi-kenaikan-muka-air-sunter-hulu) | 18 of 21 (misses Bambu Apus, Duren Sawit, Pondok Kelapa) |
+
+No checkable list was found for Krukut and Cipinang. Those two are unvalidated, and so
+is precision: BPBD's lists name the areas it expects to flood, not every kelurahan
+on the bank, so extra kelurahan in `hilir.json` are not necessarily wrong. OSM
+river data has gaps (unnamed or disconnected segments), so check the rivers on the
+map after a rebuild. Kecamatan outside DKI (Depok, Bogor, Tangerang) are not covered.
+The station dots come from `config/dashboard.yaml`, so rebuild after moving one.
+
+The PDF report also says *when* each downstream kecamatan should get ready. The
+build stores, per station, the distance along the river to every downstream
+kecamatan (`kecamatan_km` in `hilir.json`): the shortest path over the OSM
+waterways in the station's river corridor (the river before it is clipped to
+DKI, so meanders that leave DKI don't break it) to the first node within 300 m of
+the kecamatan. Disconnected OSM segments are bridged with a straight line at the
+nearest gap (Krukut 34 m; Angke's lower reach ~2 km, logged as a warning), which
+shortens the distance. Katulampa lies outside the map, so its distances are
+Katulampa → Depok along the Ciliwung (42.4 km, `ruas_km`) plus Depok's.
+
+Distance becomes time through one wave speed. Katulampa → Depok is the only pair
+of stations on the same river, so `make travel-time` measures its lag from the
+hourly levels. Each event is Katulampa above Siaga 3, and spells less than 24 h
+apart are merged. The script pairs the upstream peak with the downstream peak in
+the next 10 h, and also times when each station passes half of its rise. Across
+82 events from Jan 2021 to Oct 2026, the median lag is 4 h for both measures
+(IQR 3–4), and the cross-correlation of hourly rises also peaks at 4 h. 42.4 km
+in 4 h gives ~10.6 km/h, set under `laporan.tempuh` in `config/dashboard.yaml`
+together with the SOP lead times (prepare ~2 h before the flood at Siaga 2,
+evacuate ~1 h before at Siaga 1). The report adds that time to the hour the
+station reaches its worst status, rounds it down, and lists each kecamatan with
+its kelurahan, distance, travel time, arrival and deadline. The speed comes
+from the steep upper reach, so arrivals in the flatter city reaches are
+probably early. The numbers have not been checked against the downstream gates
+(PA Manggarai, Karet, Pulo Gadung), which are not in the data yet.
+
+```
+make travel-time                         # Katulampa -> Depok, artifacts/travel_time_events.csv
+make travel-time ARGS="--threshold 150"  # only events above Siaga 2
+```
+
 Inspect which model is currently "best" and load its weights without running
 a forecast (useful for debugging):
 
@@ -134,7 +265,10 @@ Hourly rainfall comes from Open-Meteo's Historical Forecast API (ECMWF IFS,
 ~9 km grid, no API key). Instead of exact station coordinates, every model
 grid cell inside the upstream bounding box in `config/rainfall.yaml` is
 fetched (one `rain_<lat>_<lon>` column per cell); hours that haven't happened
-yet are dropped, since the API also returns forecasts.
+yet are dropped, since the API also returns forecasts. These values are
+short-range **model output (NWP), not gauge or radar observations**, and IFS
+at ~9 km is weak for hourly convective rain over Jabodetabek, so treat the rain
+features as a noisy proxy.
 
 The free API quota is weighted (locations × 2-week blocks; 600/min,
 5,000/h, 10,000/day), so requests are throttled automatically, and the full
@@ -194,6 +328,28 @@ bash deploy/setup_cloud_run.sh
 gcloud run jobs execute flood-hourly --region asia-southeast2 --project thesis-506605 --wait
 ```
 
+### Hosted dashboard (Cloud Run service)
+
+[`deploy/setup_dashboard.sh`](deploy/setup_dashboard.sh) deploys the dashboard as
+the Cloud Run service `flood-dashboard`, in the same project and region as the job. It
+builds a separate, slimmer image ([`deploy/dashboard.Dockerfile`](deploy/dashboard.Dockerfile):
+no torch or prophet) and runs gunicorn on `dashboard.wsgi:server`. It runs as its own
+service account, which can only read BigQuery. Run it once to set up, and again after
+any dashboard change to redeploy:
+
+```
+bash deploy/setup_dashboard.sh
+gcloud run services proxy flood-dashboard --region asia-southeast2 --project thesis-506605 --port 8050
+```
+
+The service is private by default, so the second command opens it on
+http://localhost:8050 using your gcloud login. To let someone else use the proxy,
+grant their Google account `roles/run.invoker` on the service. `PUBLIC=true bash
+deploy/setup_dashboard.sh` makes the URL public instead; the page then shows forecast
+Siaga statuses and evacuation advice to anyone who has the link. `MIN_INSTANCES=1`
+keeps one instance warm so the first visit after a quiet period doesn't wait for the
+container to start and BigQuery to load, at the cost of an instance that is always up.
+
 Run the test suite (unit tests only, no BigQuery access needed; the same
 command runs in CI on every push and pull request):
 
@@ -209,43 +365,64 @@ When calling `run()` from a notebook, call
 
 ## Training results
 
-Comparison of the four candidates across 8 stations × 3 horizons (1, 3, 12 h
-ahead), read from `gds_datasource.model_comparation_metric_hourly` (the table
-behind the Looker Studio dashboard). The full report, with every plot and the
-complete per-station table, is
-[`notebooks_training/06_Training_Report.ipynb`](notebooks_training/06_Training_Report.ipynb).
+Test-set comparison across 8 stations × 3 horizons (1, 3, 12 h ahead), from
+[`notebooks_training/06_Training_Report.ipynb`](notebooks_training/06_Training_Report.ipynb),
+which has every plot and the full per-station table. The report recomputes
+the metrics from `{model}_predictions_hourly`, inverse-scaled to cm with each
+station's scaler, on the targets every model predicts (measured targets only,
+170,559 across all stations and horizons). Models from the 2026-12-11 retrain
+(event-weighted pinball loss, median as the point forecast).
 
 NSE: higher is better, 1 is perfect, 0 is no better than predicting the mean,
-below 0 is worse than that. RMSE / MAE / sMAPE: lower is better. RMSE and MAE
-are computed on the MinMax-scaled water level (0–1), not in cm.
+below 0 is worse than that. RMSE / MAE: in cm, lower is better. sMAPE is not
+reported: its denominator depends on where the scale puts zero, and Waduk
+Pluit's water level crosses zero (−200 to +30 cm).
 
-| Model | Mean NSE | Median NSE | RMSE | MAE | sMAPE (%) | Best in (of 24) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Prophet | -0.781 | -0.218 | 0.1111 | 0.0909 | 53.3 | 0 |
-| LSTM | 0.728 | 0.842 | 0.0426 | 0.0239 | 12.0 | 3 |
-| **GRU** | **0.741** | 0.841 | **0.0417** | **0.0237** | **11.8** | **18** |
-| TFT | 0.727 | 0.825 | 0.0432 | 0.0242 | 12.0 | 3 |
+Prophet is left out: its predictions come from the preprocessing run before
+2026-11-24 (different test period and scaler), so the report skips it until
+`01_Prophet` is re-run.
 
-Mean NSE by horizon:
+| Model | Mean NSE | Median NSE | RMSE (cm) | MAE (cm) | Best in (of 24) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| LSTM | 0.736 | 0.824 | 10.87 | 5.07 | 7 |
+| **GRU** | **0.738** | **0.830** | **10.84** | **4.97** | **13** |
+| TFT | 0.723 | 0.812 | 11.23 | 5.20 | 4 |
 
-| Model | 1 h | 3 h | 12 h |
-| --- | ---: | ---: | ---: |
-| Prophet | -0.673 | -0.718 | -0.954 |
-| LSTM | 0.935 | 0.810 | 0.438 |
-| GRU | 0.936 | 0.819 | 0.467 |
-| TFT | 0.928 | 0.804 | 0.448 |
+The means above mix the three horizons; quote the per-horizon numbers:
+
+| Model | NSE 1 h | 3 h | 12 h | MAE 1 h | 3 h | 12 h | RMSE 1 h | 3 h | 12 h |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| LSTM | 0.929 | 0.809 | 0.469 | 2.7 | 4.3 | 8.2 | 5.7 | 9.6 | 17.3 |
+| GRU | 0.931 | 0.810 | 0.472 | 2.7 | 4.2 | 8.0 | 5.7 | 9.5 | 17.3 |
+| TFT | 0.921 | 0.798 | 0.451 | 2.7 | 4.3 | 8.6 | 6.2 | 10.0 | 17.5 |
+
+Against persistence (ŷ(t+h) = y(t)), mean over stations; skill score
+SS = 1 − MSE_model / MSE_persistence:
+
+| Horizon | NSE persistence | SS LSTM | SS GRU | SS TFT |
+| --- | ---: | ---: | ---: | ---: |
+| 1 h | 0.929 | −0.02 | 0.02 | −0.22 |
+| 3 h | 0.764 | 0.21 | 0.21 | 0.13 |
+| 12 h | 0.215 | 0.30 | 0.29 | 0.27 |
 
 What the numbers say:
 
-- **GRU is the best by a small margin.** LSTM, GRU and TFT are within about
-  0.015 mean NSE of each other, so the choice between them is not decisive;
-  GRU does win the most station × horizon combinations (18 of 24).
-- **Prophet is far behind** — its NSE is negative at half the stations
-  (Pos Angke Hulu, Pos Cipinang Hulu, Pos Depok, Waduk Pluit), and about -6 at
-  Waduk Pluit at every horizon, which pulls its mean far below its median.
-- **All three neural models lose roughly half their NSE going from 1 h to
-  12 h.** The hardest stations at 12 h are Pos Cipinang Hulu, Pos Krukut Hulu
-  and Waduk Pluit.
+- **LSTM, GRU and TFT are practically tied.** GRU is ahead by 0.002 mean NSE
+  and wins the most station × horizon combinations (13 of 24); TFT trails,
+  mostly at 1 h.
+- **At 1 h the models match persistence.** NSE 0.93 is what copying the last
+  reading already gets, so the 1 h NSE is not evidence of skill on its own.
+- **The gain is at 3 and 12 h**: LSTM and GRU have 21–30% lower MSE than
+  persistence (TFT 13–27%). At 12 h the absolute error is still large
+  (RMSE 17 cm), and Siaga 3 exceedances are under-forecast (POD 0.34–0.40,
+  bias 0.46–0.66, all stations).
+- **Pos Cipinang Hulu and Pos Krukut Hulu drop to NSE 0.06–0.18 at 12 h.**
+  Their water level sits near base level and spikes for a few hours
+  (lag-12 h autocorrelation 0.31 and 0.43; up to 130 cm rise in 1 h), so
+  persistence is below 0 there and no model forecasts a Siaga 3 exceedance
+  12 h ahead. The error in cm stays moderate (MAE about 4.5 and 8–9 cm);
+  the low NSE comes from the small variance. Treat 3 h as the useful
+  horizon for these two stations.
 
 ![Mean metrics per model](docs/images/training_report/01_mean_metrics.png)
 
@@ -255,8 +432,9 @@ What the numbers say:
 
 ![Spread of NSE per model and number of wins](docs/images/training_report/05_consistency.png)
 
-Source-table caveat: it has no column saying whether the metrics come from the
-validation or the test split, so the figures above are reported as-is.
+Notebook 06 also reports the cross-correlation lag, the calendar ablation
+(`<model>_nocal`) and the Siaga POD/FAR/CSI evaluation
+(`siaga_eval_hourly`).
 
 To refresh after retraining, re-run notebook 06 and re-export its figures to
 `docs/images/training_report/`; the tables above are copied from its output.
@@ -265,26 +443,45 @@ To refresh after retraining, re-run notebook 06 and re-export its figures to
 
 0. `raw_preprocessing` crawls hourly water-level reports from the
    sisteminformasibanjir API, resamples them to a continuous hourly grid per
-   station, fills short gaps (≤ 6 h per fill step), optionally aggregates to
-   the daily maximum per station (`granularity`), adds calendar features,
-   and writes `station_features_hourly` / `station_features_daily`. Outlier flags are computed for reporting;
+   station, flags which values were measured (`<station>__obs`, taken before
+   any filling), fills short gaps (≤ 6 h per fill step), optionally aggregates
+   to the daily maximum per station (`granularity`), adds calendar features
+   (hour, month, day of week, weekend, holiday), and writes
+   `station_features_hourly` / `station_features_daily`. A schema change
+   (e.g. the new `__obs` columns) needs one full crawl
+   (`make raw-preprocess-bq`) before incremental runs work again. Outlier flags are computed for reporting;
    spike removal is off by default to match the data models were trained on.
 1. `rainfall` fetches hourly rain per model grid cell from Open-Meteo into
    `rainfall_hourly` and ranks cells per station (see above).
 2. `preprocessing` reads `station_features_<granularity>`, fills NaNs with
    per-station hourly medians from the train split (an overall median for
    daily data), scales each station with its own `MinMaxScaler`, encodes
-   hour/month/day-of-week as sin/cos, and — hourly only — adds per-station
+   the calendar columns from `calendar` in `config/preprocessing.yaml` as sin/cos
+   or 0/1, and — hourly only — adds ΔTMA features (1 h and 3 h change of the
+   scaled level of the target station, plus Katulampa for Depok) and per-station
    catchment rain features: the mean of the station's top cells, summed over
-   the last 1/3/6/12/24 h (log1p + `MinMaxScaler`). It writes
+   the last 1/3/6 h (log1p + `MinMaxScaler`). The observation flags are
+   carried into `preprocessed_data` so metrics skip filled targets. It writes
    `preprocessed_data_<granularity>`, `preprocessing_metadata_<granularity>`
-   (feature columns per station, rain cells, fill medians) and
-   `preprocessing_scalers_<granularity>` to BigQuery.
+   (feature columns per station, rain cells, ΔTMA sources, observation-flag
+   columns, fill medians) and `preprocessing_scalers_<granularity>` to BigQuery.
 3. Training (notebooks 01–04, Colab) fits Prophet/LSTM/GRU/TFT per station on
-   that data — every station + calendar, plus the target station's rain
-   features — and writes weights to `{model}_weights_<g>` plus
+   that data — every station + calendar, plus the target station's ΔTMA and
+   rain features. Validation/test metrics use measured targets only.
+   LSTM, GRU and TFT each train one multi-horizon (MIMO) model per station
+   that predicts every horizon at once, stored with `horizon = NULL`. They
+   are trained with pinball (quantile) loss on the quantiles in
+   `config/prediction.yaml` (0.1/0.5/0.9): the median is the point forecast
+   (`y_pred`, NSE/RMSE) and [q0.1, q0.9] is an 80% prediction interval
+   (`y_lower`/`y_upper`, scored with PICP/MPIW/pinball). The loss is
+   weighted: targets above the station's Siaga 3 threshold count
+   `EVENT_WEIGHT` times (default 5), and gap-filled targets are left out. The
+   direct strategy (one model per station × horizon) is only trained in each
+   notebook's experiment section as a comparison. Weights go to
+   `{model}_weights_<g>` plus
    validation/test metrics; `USE_RAINFALL = False` trains the no-rain
-   ablation as `{model}_norain`. Notebook 05 writes the winner to
+   ablation as `{model}_norain`, `USE_CALENDAR_EXTRA = False` (02–04) the
+   ablation without day of week/weekend/holiday as `{model}_nocal`. Notebook 05 writes the winner to
    `model_selection_<g>`; notebook 06 reports the comparison (see
    [Training results](#training-results)).
 4. `prediction` reads `model_selection` to pick the winning model, loads its
@@ -292,7 +489,9 @@ To refresh after retraining, re-run notebook 06 and re-export its figures to
    (currently the `_hourly` ones, including `rainfall_hourly`), rebuilds the
    features with the same `preprocessing` functions and the stored
    medians/scalers, runs inference, and inverse-transforms the result back
-   to cm.
+   to cm (`predicted_value_cm` = median, plus `predicted_lower_cm` /
+   `predicted_upper_cm`; older MSE weights still load and leave the bounds
+   empty).
 
 See [docs/architecture.md](docs/architecture.md) for the module-level call
 flow behind each step.

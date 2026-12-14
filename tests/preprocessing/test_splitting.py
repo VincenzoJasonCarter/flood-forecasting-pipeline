@@ -19,3 +19,9 @@ def test_split_data_respects_train_val_test_ratios_in_order():
     assert len(df_test) == 15
     # Chronological, non-overlapping split.
     assert df_train.index[-1] < df_val.index[0] < df_test.index[0]
+
+
+def test_get_station_cols_excludes_observed_flags_and_legacy_calendar():
+    df = pd.DataFrame(columns=["station_a", "station_a__obs", "is_rainy_season", "hour"])
+
+    assert get_station_cols(df) == ["station_a"]

@@ -1,0 +1,6 @@
+# Cloud Build untuk image dashboard: `gcloud builds submit --tag` hanya bisa memakai Dockerfile di
+# root (image job), jadi Dockerfile dashboard dipilih di sini. _IMAGE diisi deploy/setup_dashboard.sh.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: [build, -f, deploy/dashboard.Dockerfile, -t, "${_IMAGE}", .]
+images: ["${_IMAGE}"]

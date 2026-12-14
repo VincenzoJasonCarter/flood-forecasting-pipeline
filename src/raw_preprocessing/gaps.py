@@ -1,6 +1,6 @@
 """Gap analysis and limited gap filling on the wide hourly frame."""
 
-from .config import GAP_LIMIT
+from .config import GAP_LIMIT, observed_col
 
 
 def gap_lengths(series):
@@ -24,3 +24,11 @@ def fill_gaps(df_wide, limit=GAP_LIMIT):
     df_filled = df_filled.ffill(limit=limit)
     # bfill terutama untuk NaN di awal series.
     return df_filled.bfill(limit=limit)
+
+
+def observed_flags(df_wide):
+    """1 = nilai hasil pengukuran, 0 = kosong (nanti diisi). Dipanggil SEBELUM
+    fill_gaps, supaya jam yang diinterpolasi/ffill/bfill juga tertandai 0.
+    Kolom: observed_col(stasiun)."""
+    flags = df_wide.notna().astype("int8")
+    return flags.rename(columns=observed_col)

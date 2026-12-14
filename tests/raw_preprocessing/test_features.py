@@ -25,11 +25,11 @@ def test_add_calendar_features_marks_indonesian_holidays():
     assert df.loc["2024-08-19", "is_holiday"].eq(0).all()
 
 
-def test_is_rainy_season_keeps_training_encoding():
-    df = add_calendar_features(pd.concat([_frame("2024-01-01", 1), _frame("2024-07-01", 1)]))
-
-    # 0 = Nov–Apr (wet), 1 = May–Oct (dry) — inverted name, kept for trained models.
-    assert df["is_rainy_season"].tolist() == [0, 1]
+def test_is_rainy_season_is_no_longer_produced():
+    # Dulu terbalik (1 = kemarau) dan redundan dengan month; month sin/cos sudah
+    # memuat musim. Model lama yang masih memakainya diturunkan dari month di
+    # preprocessing.features.encode_calendar.
+    assert "is_rainy_season" not in add_calendar_features(_frame("2024-01-01", 1)).columns
 
 
 def test_add_calendar_features_on_daily_index_keeps_hour_column_at_zero():

@@ -4,7 +4,7 @@ import json
 
 from bq import run_query
 from preprocessing.bigquery_io import load_rainfall_cells, load_station_features
-from preprocessing.features import apply_rain_scalers, encode_calendar, rain_features
+from preprocessing.features import apply_rain_scalers, delta_features, encode_calendar, rain_features
 from preprocessing.imputation import compute_hourly_medians, fill_nan_hourly_median, medians_from_json
 from preprocessing.scaling import apply_scalers
 from preprocessing.splitting import split_data
@@ -24,11 +24,14 @@ def load_metadata(client):
 def load_recent_scaled(client, lookback=LOOKBACK, use_rain=True):
     """Ambil `lookback` langkah (jam/hari) data terakhir dan bangun fiturnya
     persis seperti `preprocessing`: isi NaN (median periode training dari
-    metadata), scale stasiun, encode kalender (sin/cos), dan tambah fitur
-    hujan per stasiun (kalau ada di metadata dan `use_rain`).
+    metadata), scale stasiun, encode kalender (sin/cos, kolom dari metadata),
+    tambah ΔTMA (kalau ada di metadata) dan fitur hujan per stasiun (kalau ada
+    di metadata dan `use_rain`).
 
     Metadata lama (tanpa `fill_medians`/`calendar_feature_cols`) tetap
     didukung: median dihitung ulang dari histori dan kalender tidak di-encode.
+    Kolom kalender model lama yang sudah dihapus dari station_features
+    (is_rainy_season) diturunkan oleh encode_calendar dengan encoding lamanya.
 
     Return: (df_recent_scaled, metadata, scalers). df berisi semua kolom
     fitur; pilih kolom per stasiun dengan `features.feature_cols_for`.
@@ -49,7 +52,12 @@ def load_recent_scaled(client, lookback=LOOKBACK, use_rain=True):
     scalers = load_scalers(client)
     df_scaled = apply_scalers(df_recent_filled, scalers, station_cols)
     if "calendar_feature_cols" in metadata:
-        df_scaled = encode_calendar(df_scaled)
+        df_scaled = encode_calendar(df_scaled, metadata["calendar_feature_cols"])
+
+    if metadata.get("delta_cols_by_station"):
+        deltas, _ = delta_features(df_scaled, metadata["delta_sources_by_station"], metadata["delta_hours"],
+                                   metadata["column_map"])
+        df_scaled = df_scaled.join(deltas)
 
     rain_cells = metadata.get("rain_cells_by_station") or {}
     if use_rain and rain_cells:

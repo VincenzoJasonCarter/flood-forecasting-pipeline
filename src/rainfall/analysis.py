@@ -21,7 +21,7 @@ import pandas as pd
 
 from logging_setup import configure_logging
 from preprocessing.splitting import split_data
-from raw_preprocessing.config import CALENDAR_COLS, default_output_path
+from raw_preprocessing.config import default_output_path, station_columns
 
 from .config import RANKING_PATH, SURVEY_OUTPUT_PATH
 from .frames import parse_cell_column
@@ -80,7 +80,7 @@ def main():
     if len(overlap) == 0:
         raise SystemExit("Data hujan tidak beririsan dengan periode train; cek tanggal survey di config/rainfall.yaml.")
 
-    stations = args.stations or [c for c in features.columns if c not in CALENDAR_COLS]
+    stations = args.stations or station_columns(features.columns)
     results = []
     for station in stations:
         ranking = rank_cells(rain, train[station], args.max_lag, args.smooth)
