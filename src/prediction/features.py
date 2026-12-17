@@ -1,29 +1,65 @@
 """Which feature columns each model expects, read from preprocessing_metadata."""
 
+from dataclasses import dataclass, replace
+
 # Varian ablation disimpan dengan suffix pada nama model, mis. "lstm_norain"
 # (USE_RAINFALL=False di notebook 01-04) atau "gru_nocal_norain"
-# (USE_CALENDAR_EXTRA=False juga); arsitekturnya tetap "lstm"/"gru".
+# (USE_CALENDAR_EXTRA=False juga); arsitekturnya tetap "lstm"/"gru". Tiap suffix
+# mematikan satu flag ModelVariant; urutan suffix bebas.
 NORAIN_SUFFIX = "_norain"
 NOCAL_SUFFIX = "_nocal"
+SINGLE_SUFFIX = "_single"
+VARIANT_SUFFIXES = {
+    NORAIN_SUFFIX: "use_rain",                 # USE_RAINFALL = False
+    NOCAL_SUFFIX: "use_calendar_extra",        # USE_CALENDAR_EXTRA = False
+    SINGLE_SUFFIX: "use_other_stations",       # USE_OTHER_STATIONS = False (rumusan masalah 2a)
+}
+
+
+@dataclass(frozen=True)
+class ModelVariant:
+    architecture: str
+    use_rain: bool = True
+    use_calendar_extra: bool = True
+    use_other_stations: bool = True
+
+
+def parse_model_name(model_name):
+    """'gru_single_norain' -> ModelVariant('gru', use_rain=False, use_other_stations=False)."""
+    flags = {}
+    while True:
+        suffix = next((s for s in VARIANT_SUFFIXES if model_name.endswith(s)), None)
+        if suffix is None:
+            return replace(ModelVariant(model_name), **flags)
+        model_name, flags[VARIANT_SUFFIXES[suffix]] = model_name[:-len(suffix)], False
 
 
 def split_model_name(model_name):
     """'lstm_nocal_norain' -> ('lstm', use_rain=False, use_calendar_extra=False);
-    'lstm' -> ('lstm', True, True)."""
-    use_rain = use_calendar_extra = True
-    while True:
-        if model_name.endswith(NORAIN_SUFFIX):
-            model_name, use_rain = model_name[:-len(NORAIN_SUFFIX)], False
-        elif model_name.endswith(NOCAL_SUFFIX):
-            model_name, use_calendar_extra = model_name[:-len(NOCAL_SUFFIX)], False
-        else:
-            return model_name, use_rain, use_calendar_extra
+    'lstm' -> ('lstm', True, True). Suffix varian lain ikut dibuang dari nama arsitektur."""
+    v = parse_model_name(model_name)
+    return v.architecture, v.use_rain, v.use_calendar_extra
 
 
-def feature_cols_for(metadata, station, use_rain=True, use_calendar_extra=True):
+def variant_feature_cols(metadata, station, variant):
+    """feature_cols_for dengan flag dari ModelVariant (parse_model_name)."""
+    return feature_cols_for(metadata, station, use_rain=variant.use_rain,
+                            use_calendar_extra=variant.use_calendar_extra,
+                            use_other_stations=variant.use_other_stations)
+
+
+def _own_delta_cols(metadata, station):
+    """Kolom ΔTMA milik TMA stasiun itu sendiri (bukan ΔTMA hulunya)."""
+    bq = (metadata.get("column_map") or {}).get(station, station)
+    return {f"dtma_{bq}_{h}h" for h in metadata.get("delta_hours") or []}
+
+
+def feature_cols_for(metadata, station, use_rain=True, use_calendar_extra=True, use_other_stations=True):
     """Urutan kolom input model untuk stasiun target, sama dengan saat training:
-    feature_cols_by_station tanpa fitur hujan (use_rain=False) dan/atau tanpa
-    kalender ablation (use_calendar_extra=False).
+    feature_cols_by_station tanpa fitur hujan (use_rain=False), tanpa kalender
+    ablation (use_calendar_extra=False), dan/atau tanpa TMA pos lain
+    (use_other_stations=False, varian _single: TMA tujuh pos lain dan ΔTMA hulu
+    dibuang; TMA pos target, ΔTMA-nya, kalender, dan hujan pos target tetap).
 
     Metadata lama (sebelum ada fitur hujan/kalender sin-cos) hanya punya
     `feature_cols`, yang dipakai semua stasiun."""
@@ -40,6 +76,13 @@ def feature_cols_for(metadata, station, use_rain=True, use_calendar_extra=True):
             raise RuntimeError("Model _nocal butuh `calendar_ablation_cols` di metadata; jalankan `make preprocess`.")
         drop = set(metadata["calendar_ablation_cols"])
         cols = [c for c in cols if c not in drop]
+    if not use_other_stations:
+        if "station_cols" not in metadata:
+            raise RuntimeError("Model _single butuh `station_cols` di metadata; jalankan `make preprocess`.")
+        others = set(metadata["station_cols"]) - {station}
+        upstream_delta = set((metadata.get("delta_cols_by_station") or {}).get(station, [])) \
+            - _own_delta_cols(metadata, station)
+        cols = [c for c in cols if c not in others and c not in upstream_delta]
     return cols
 
 

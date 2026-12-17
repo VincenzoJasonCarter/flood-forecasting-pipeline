@@ -23,7 +23,7 @@ from bq import run_query, scalar_param
 from .architectures import DEVICE, TORCH_ARCHITECTURES, HorizonOutput
 from .config import HORIZONS, MODEL_SELECTION_TABLE, QUANTILES, weights_table
 from .data import load_metadata
-from .features import feature_cols_for, split_model_name
+from .features import parse_model_name, variant_feature_cols
 
 logger = logging.getLogger(__name__)
 
@@ -78,9 +78,9 @@ def _mimo_quantiles(state, model_name, station):
 
 
 def load_torch_models(client, model_name, station=None, horizon=None):
-    architecture, use_rain, use_calendar_extra = split_model_name(model_name)
+    variant = parse_model_name(model_name)
     metadata = load_metadata(client)
-    build_model = TORCH_ARCHITECTURES[architecture]
+    build_model = TORCH_ARCHITECTURES[variant.architecture]
 
     table_id = weights_table(model_name)
     rows = run_query(client, "prediction/torch_weights", table=table_id,
@@ -92,7 +92,7 @@ def load_torch_models(client, model_name, station=None, horizon=None):
     models = {}
     for _, row in rows.iterrows():
         station = row["station"]
-        n_features = len(feature_cols_for(metadata, station, use_rain, use_calendar_extra))
+        n_features = len(variant_feature_cols(metadata, station, variant))
         mimo = pd.isna(row["horizon"])   # NULL = satu model MIMO untuk semua HORIZONS
         state = torch.load(io.BytesIO(row["weights"]), map_location=DEVICE)
         n_quantiles = _mimo_quantiles(state, model_name, station) if mimo else 1
@@ -126,7 +126,7 @@ def load_best_model(client=None, station=None, horizon=None):
         client = get_client()
 
     model_name = get_best_model_name(client)
-    architecture, _, _ = split_model_name(model_name)
+    architecture = parse_model_name(model_name).architecture
 
     if architecture == "prophet":
         models = load_prophet_models(client, model_name, station=station, horizon=horizon)
