@@ -10,11 +10,14 @@ NORAIN_SUFFIX = "_norain"
 NOCAL_SUFFIX = "_nocal"
 SINGLE_SUFFIX = "_single"
 NODELTA_SUFFIX = "_nodelta"
+W1_SUFFIX = "_w1"
 VARIANT_SUFFIXES = {
     NORAIN_SUFFIX: "use_rain",                 # USE_RAINFALL = False
     NOCAL_SUFFIX: "use_calendar_extra",        # USE_CALENDAR_EXTRA = False
     SINGLE_SUFFIX: "use_other_stations",       # USE_OTHER_STATIONS = False (rumusan masalah 2a)
     NODELTA_SUFFIX: "use_delta",               # USE_DELTA = False (tanpa kolom dtma_*)
+    W1_SUFFIX: "event_weighted",               # USE_EVENT_WEIGHT = False (pinball tanpa bobot kejadian;
+                                               # kolom input sama dengan model utama)
 }
 
 
@@ -25,6 +28,7 @@ class ModelVariant:
     use_calendar_extra: bool = True
     use_other_stations: bool = True
     use_delta: bool = True
+    event_weighted: bool = True
 
 
 def parse_model_name(model_name):

@@ -491,7 +491,8 @@ To refresh after retraining, re-run notebook 06 and re-export its figures to
    ablation without day of week/weekend/holiday as `{model}_nocal`. `USE_OTHER_STATIONS = False` (02–04) trains
    on the target station alone (its level, its ΔTMA, calendar, its rain) as
    `{model}_single`, and `USE_DELTA = False` without the ΔTMA columns as
-   `{model}_nodelta`. Notebook 05 writes the winner to
+   `{model}_nodelta`. `USE_EVENT_WEIGHT = False` trains with the plain
+   pinball loss (event weight 1) as `{model}_w1`; one architecture is enough. Notebook 05 writes the winner to
    `model_selection_<g>`; notebook 06 reports the comparison (see
    [Training results](#training-results)).
 4. `prediction` reads `model_selection` to pick the winning model, loads its

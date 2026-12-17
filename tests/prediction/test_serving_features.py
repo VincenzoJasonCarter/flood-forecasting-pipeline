@@ -93,3 +93,9 @@ def test_nodelta_variant_drops_every_delta_column():
     assert feature_cols_for(VARIANT_META, "B", use_delta=False) == ["A", "B", "hour_sin", "dow_sin", "is_holiday"]
     assert variant_feature_cols(VARIANT_META, "A", parse_model_name("lstm_nodelta")) == \
         ["A", "B", "hour_sin", "dow_sin", "is_holiday", "rain_A_1h"]
+
+
+def test_w1_variant_changes_only_the_loss_not_the_columns():
+    v = parse_model_name("gru_w1")
+    assert v == ModelVariant("gru", event_weighted=False)
+    assert variant_feature_cols(VARIANT_META, "B", v) == feature_cols_for(VARIANT_META, "B")
