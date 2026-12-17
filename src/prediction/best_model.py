@@ -12,6 +12,7 @@
 """
 
 import io
+import json
 import logging
 import pickle
 
@@ -77,6 +78,12 @@ def _mimo_quantiles(state, model_name, station):
     )
 
 
+def _row_hparams(row):
+    """Hyperparameter dari kolom `hparams` (JSON) baris bobot, atau None (tabel lama / nilai awal)."""
+    raw = row.get("hparams")
+    return None if raw is None or pd.isna(raw) else json.loads(raw)
+
+
 def load_torch_models(client, model_name, station=None, horizon=None):
     variant = parse_model_name(model_name)
     metadata = load_metadata(client)
@@ -96,7 +103,8 @@ def load_torch_models(client, model_name, station=None, horizon=None):
         mimo = pd.isna(row["horizon"])   # NULL = satu model MIMO untuk semua HORIZONS
         state = torch.load(io.BytesIO(row["weights"]), map_location=DEVICE)
         n_quantiles = _mimo_quantiles(state, model_name, station) if mimo else 1
-        model = build_model(n_features, n_outputs=len(HORIZONS) * n_quantiles if mimo else 1).to(DEVICE)
+        model = build_model(n_features, n_outputs=len(HORIZONS) * n_quantiles if mimo else 1,
+                            hparams=_row_hparams(row)).to(DEVICE)
         model.load_state_dict(state)
         model.eval()
 

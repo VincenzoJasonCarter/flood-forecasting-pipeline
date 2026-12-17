@@ -496,7 +496,18 @@ To refresh after retraining, re-run notebook 06 and re-export its figures to
    The XAI section of each notebook writes per-feature and per-group importance
    (PFI, IG, VSN and attention for TFT, Prophet's additive decomposition) to
    `{model}_xai_hourly`; groups follow research question 4 (target level,
-   other levels, rain, calendar). Notebook 05 writes the winner to
+   other levels, rain, calendar).
+   Notebook 07 (`07_Tuning`, run before retraining 02–04) is a random search
+   with the same budget per architecture (12 sampled configs + the untuned
+   one, seed 42, all stations by default) on the weighted validation pinball
+   loss; it resumes after a Colab disconnect from `tuning_runs_hourly` and
+   writes the winner per architecture to `tuning_best_hourly`. Notebooks
+   02–04 read it (`USE_TUNED_HPARAMS = True`, falling back to the old values)
+   and store the config in the weights table's `hparams` column, which
+   serving uses to build the model. Deploy the job image with this serving
+   code before uploading weights trained with a non-default config: an older
+   image builds the default sizes and the hourly forecast fails.
+   Notebook 05 writes the winner to
    `model_selection_<g>`; notebook 06 reports the comparison (see
    [Training results](#training-results)).
 4. `prediction` reads `model_selection` to pick the winning model, loads its

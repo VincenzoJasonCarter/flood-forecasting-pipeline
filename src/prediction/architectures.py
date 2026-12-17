@@ -235,11 +235,27 @@ class HorizonOutput(nn.Module):
         return out.squeeze(-1) if self.n_quantiles == 1 else out
 
 
+# Hyperparameter arsitektur default = konfigurasi awal sebelum tuning (notebook 02-04). Bobot yang
+# dilatih dengan konfigurasi lain (07_Tuning) menyimpan konfigurasinya di kolom `hparams` tabel bobot,
+# dan best_model membangun modelnya dengan nilai itu.
+DEFAULT_HPARAMS = {
+    "lstm": {"hidden_size": 128, "num_layers": 2, "dropout": 0.2},
+    "gru": {"hidden_size": 128, "num_layers": 2, "dropout": 0.2},
+    "tft": {"hidden_size": TFT_HIDDEN, "n_heads": TFT_HEADS, "dropout": TFT_DROPOUT,
+            "lstm_layers": TFT_LSTM_LAYERS},
+}
+_MODEL_CLASSES = {"lstm": LSTMForecaster, "gru": GRUForecaster, "tft": TFTForecaster}
+
+
+def build_model(architecture, n_features, n_outputs=1, hparams=None):
+    """Model `architecture` dengan hyperparameter arsitektur dari `hparams` (dict; kunci yang
+    tidak ada memakai DEFAULT_HPARAMS, kunci training seperti lr/batch_size diabaikan)."""
+    defaults = DEFAULT_HPARAMS[architecture]
+    kwargs = {**defaults, **{k: v for k, v in (hparams or {}).items() if k in defaults}}
+    return _MODEL_CLASSES[architecture](n_features=n_features, n_outputs=n_outputs, **kwargs)
+
+
 TORCH_ARCHITECTURES = {
-    "lstm": lambda n_features, n_outputs=1: LSTMForecaster(n_features=n_features, n_outputs=n_outputs),
-    "gru": lambda n_features, n_outputs=1: GRUForecaster(n_features=n_features, n_outputs=n_outputs),
-    "tft": lambda n_features, n_outputs=1: TFTForecaster(
-        n_features=n_features, hidden_size=TFT_HIDDEN, n_heads=TFT_HEADS,
-        dropout=TFT_DROPOUT, lstm_layers=TFT_LSTM_LAYERS, n_outputs=n_outputs,
-    ),
+    name: (lambda n_features, n_outputs=1, hparams=None, name=name: build_model(name, n_features, n_outputs, hparams))
+    for name in _MODEL_CLASSES
 }
