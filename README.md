@@ -468,7 +468,10 @@ To refresh after retraining, re-run notebook 06 and re-export its figures to
 3. Training (notebooks 01–04, Colab) fits Prophet/LSTM/GRU/TFT per station on
    that data — every station + calendar, plus the target station's ΔTMA and
    rain features. Validation/test metrics use measured targets only.
-   LSTM, GRU and TFT each train one multi-horizon (MIMO) model per station
+   Prophet trains one model per station × horizon (24 in all): regressors
+   (the other stations + the target's rain) at hour t, the target at t+h,
+   `ds` = t+h, yearly + daily seasonality; weights are stored with the
+   horizon filled. LSTM, GRU and TFT each train one multi-horizon (MIMO) model per station
    that predicts every horizon at once, stored with `horizon = NULL`. They
    are trained with pinball (quantile) loss on the quantiles in
    `config/prediction.yaml` (0.1/0.5/0.9): the median is the point forecast

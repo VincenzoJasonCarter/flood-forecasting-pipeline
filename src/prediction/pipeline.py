@@ -44,11 +44,13 @@ def forecast_latest(station=None, horizons=None, client=None, write_bq=False):
     rows = []
 
     if architecture == "prophet":
-        for target, model in models.items():
-            # Regressor yang dipakai saat training (stasiun lain + hujan DAS target).
-            regressors = list(model.extra_regressors)
-            for h in horizons:
-                as_of, forecast_time, pred_scaled = forecast_prophet(model, df_scaled, target, regressors, h)
+        for target, by_horizon in models.items():
+            for h, model in by_horizon.items():
+                if h not in horizons:
+                    continue
+                # Regressor yang dipakai saat training (stasiun lain + hujan DAS target).
+                regressors = list(model.extra_regressors)
+                as_of, forecast_time, pred_scaled = forecast_prophet(model, df_scaled, regressors, h)
                 rows.append({
                     "model": model_name, "station": target, "horizon": h,
                     "as_of": as_of, "forecast_time": forecast_time,

@@ -26,17 +26,10 @@ def forecast_torch(model, df_scaled, lookback, horizon, device):
     return as_of, forecast_time, float(values[Q_MEDIAN]), float(values[0]), float(values[-1])
 
 
-def forecast_prophet(model, df_scaled, target_station, regressors, horizon):
-    """Direct forecasting: regressor terkini (t) -> prediksi target di t+h,
-    sesuai strategi direct forecasting yang dipakai saat training Prophet.
-    """
-    df_p = prophet_frame(df_scaled, target_station, regressors)
-    as_of = df_p["ds"].iloc[0]
-
-    df_shifted = df_p.copy()
-    df_shifted["ds"] = df_shifted["ds"] + horizon * TIME_STEP
-    forecast = model.predict(df_shifted)
-
-    pred_scaled = float(forecast["yhat"].iloc[0])
+def forecast_prophet(model, df_scaled, regressors, horizon):
+    """Model Prophet horizon h (strategi direct): regressor terkini (t) -> prediksi target di t+h.
+    Model ini dilatih dengan pasangan yang sama (regressor di t, target di t+h, ds = t+h)."""
+    as_of = df_scaled.index[-1]
     forecast_time = as_of + horizon * TIME_STEP
-    return as_of, forecast_time, pred_scaled
+    forecast = model.predict(prophet_frame(df_scaled, regressors, forecast_time))
+    return as_of, forecast_time, float(forecast["yhat"].iloc[0])

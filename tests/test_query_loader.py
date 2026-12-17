@@ -28,6 +28,7 @@ def test_columns_are_backtick_quoted_in_order():
 
 def test_optional_filters_are_query_parameters_not_string_concatenation():
     assert "@station" in read_query("prediction/prophet_weights")
+    assert "@horizon" in read_query("prediction/prophet_weights")
     torch = read_query("prediction/torch_weights")
     assert "@station" in torch and "@horizon" in torch
     assert "@since" in read_query("common/rainfall_cells")

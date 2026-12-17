@@ -1,6 +1,7 @@
 """Pick the best model (`model_selection`) and load its trained weights from BigQuery.
 
-- Prophet        -> satu model per stasiun (horizon tidak relevan).
+- Prophet        -> satu model per (stasiun, horizon), strategi direct: regressor di t,
+                    target di t+h. Bobot lama (satu model per stasiun, horizon NULL) ditolak.
 - LSTM/GRU/TFT   -> satu model PyTorch MIMO per stasiun yang memprediksi semua
                     HORIZONS sekaligus; baris bobotnya punya horizon = NULL.
                     Model pinball mengeluarkan QUANTILES per horizon; bobot MIMO
@@ -41,16 +42,23 @@ def get_best_model_name(client):
     return best["best_model"]
 
 
-def load_prophet_models(client, model_name="prophet", station=None):
+def load_prophet_models(client, model_name="prophet", station=None, horizon=None):
+    """{station: {horizon: Prophet}}: satu model per (stasiun, horizon)."""
     table_id = weights_table(model_name)
     rows = run_query(client, "prediction/prophet_weights", table=table_id,
-                     params=[scalar_param("station", "STRING", station)])
+                     params=[scalar_param("station", "STRING", station),
+                             scalar_param("horizon", "INT64", horizon)])
     if rows.empty:
-        raise RuntimeError(f"Tidak ada bobot di {table_id} (station={station!r}).")
+        raise RuntimeError(f"Tidak ada bobot di {table_id} (station={station!r}, horizon={horizon!r}).")
+    if rows["horizon"].isna().any():
+        raise RuntimeError(
+            f"{table_id} berisi bobot Prophet lama (satu model per stasiun, horizon NULL). Model Prophet "
+            "sekarang dilatih per horizon; jalankan ulang notebooks_training/01_Prophet."
+        )
 
     models = {}
     for _, row in rows.iterrows():
-        models[row["station"]] = pickle.loads(row["weights"])
+        models.setdefault(row["station"], {})[int(row["horizon"])] = pickle.loads(row["weights"])
     return models
 
 
@@ -109,7 +117,7 @@ def load_best_model(client=None, station=None, horizon=None):
     """Muat bobot model terbaik (menurut model_selection) dari BigQuery.
 
     Return: (models, model_name)
-    - arsitektur prophet: models = {station: Prophet model}
+    - arsitektur prophet: models = {station: {horizon: Prophet model}}
     - lainnya: models = {station: {horizon: nn.Module (eval mode)}}
     """
     if client is None:
@@ -121,9 +129,7 @@ def load_best_model(client=None, station=None, horizon=None):
     architecture, _, _ = split_model_name(model_name)
 
     if architecture == "prophet":
-        if horizon is not None:
-            logger.info("Prophet tidak per-horizon; parameter --horizon diabaikan.")
-        models = load_prophet_models(client, model_name, station=station)
+        models = load_prophet_models(client, model_name, station=station, horizon=horizon)
     elif architecture in TORCH_ARCHITECTURES:
         models = load_torch_models(client, model_name, station=station, horizon=horizon)
     else:
