@@ -8,7 +8,7 @@ from preprocessing.config import CALENDAR_BINARY, CALENDAR_COLS, CALENDAR_CYCLIC
 from preprocessing.features import (CALENDAR_FEATURE_COLS, apply_rain_scalers, calendar_ablation_cols,
                                     calendar_feature_cols, delta_feature_col, delta_features, delta_sources,
                                     encode_calendar, fit_rain_scalers, rain_feature_col, rain_features,
-                                    top_cells_by_station)
+                                    rain_missing_hours, top_cells_by_station)
 from preprocessing.imputation import compute_hourly_medians, medians_from_json, medians_to_json
 from preprocessing.metadata import build_metadata
 
@@ -119,6 +119,20 @@ def test_rain_features_fill_hours_without_rain_data_with_zero():
     assert feats["rain_Pos_A_1h"].tolist() == [0, 0, 0, 0]
 
 
+def test_rain_missing_hours_counts_hours_without_any_cell_per_split():
+    rain = _rain()
+    rain.loc[rain.index[1], "c1"] = np.nan                       # c2 still has data: not missing
+    rain.loc[rain.index[2], ["c1", "c2"]] = np.nan               # no cell: missing
+    index = pd.date_range("2024-01-01", periods=8, freq="h", name="datetime")   # last 2 h outside data
+    splits = {"train": index[:4], "val": index[4:6], "test": index[6:]}
+
+    out = rain_missing_hours(rain, {"Pos A": ["c1", "c2"]}, splits)
+
+    assert out == {"Pos A": {"train": {"hours": 1, "pct": 25.0},
+                             "val": {"hours": 0, "pct": 0.0},
+                             "test": {"hours": 2, "pct": 100.0}}}
+
+
 def test_rain_features_reject_missing_cells():
     with pytest.raises(KeyError):
         rain_features(_rain(), {"Pos A": ["c9"]}, [1], {"Pos A": "Pos_A"}, _rain().index)
@@ -160,3 +174,11 @@ def test_build_metadata_feature_sets():
     assert meta["delta_hours"] == [1]
     assert meta["observed_cols"] == {"A": "A__obs", "B": "B__obs"}
     json.dumps(meta)  # harus bisa disimpan sebagai payload JSON
+
+
+def test_build_metadata_keeps_rain_missing_hours():
+    medians = {"A": pd.Series({0: 1.0})}
+    missing = {"A": {"train": {"hours": 3, "pct": 0.1}}}
+    meta = build_metadata(["A"], {"A": "A"}, medians, "hourly", rain_missing_hours_by_station=missing)
+    assert meta["rain_missing_hours_by_station"] == missing
+    assert build_metadata(["A"], {"A": "A"}, medians, "hourly")["rain_missing_hours_by_station"] == {}

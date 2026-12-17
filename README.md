@@ -292,7 +292,9 @@ make rainfall-incremental    # routine: re-fetch last days, merge, rewrite table
 Then preprocess that table for modelling. `granularity` in
 `config/preprocessing.yaml` picks which table set is read and written
 (`station_features_<g>` -> `preprocessed_data_<g>`,
-`preprocessing_metadata_<g>`, `preprocessing_scalers_<g>`):
+`preprocessing_metadata_<g>`, `preprocessing_scalers_<g>`). Hours without rain
+data are filled with 0; their count per station and split is logged and stored
+as `rain_missing_hours_by_station` in the metadata:
 
 ```
 make preprocess                                   # uses granularity from config
