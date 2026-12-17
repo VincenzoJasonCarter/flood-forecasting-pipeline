@@ -492,7 +492,11 @@ To refresh after retraining, re-run notebook 06 and re-export its figures to
    on the target station alone (its level, its ΔTMA, calendar, its rain) as
    `{model}_single`, and `USE_DELTA = False` without the ΔTMA columns as
    `{model}_nodelta`. `USE_EVENT_WEIGHT = False` trains with the plain
-   pinball loss (event weight 1) as `{model}_w1`; one architecture is enough. Notebook 05 writes the winner to
+   pinball loss (event weight 1) as `{model}_w1`; one architecture is enough.
+   The XAI section of each notebook writes per-feature and per-group importance
+   (PFI, IG, VSN and attention for TFT, Prophet's additive decomposition) to
+   `{model}_xai_hourly`; groups follow research question 4 (target level,
+   other levels, rain, calendar). Notebook 05 writes the winner to
    `model_selection_<g>`; notebook 06 reports the comparison (see
    [Training results](#training-results)).
 4. `prediction` reads `model_selection` to pick the winning model, loads its
