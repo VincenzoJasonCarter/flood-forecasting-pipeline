@@ -6,7 +6,10 @@ untuk lag 0..`max_lag`. Lag dengan korelasi tertinggi memperkirakan waktu
 tempuh hujan di sel itu sampai ke stasiun.
 
 Hanya dihitung di periode train (TRAIN_RATIO pertama), supaya pemilihan sel
-tidak "mengintip" periode val/test yang dipakai evaluasi model.
+tidak "mengintip" periode val/test yang dipakai evaluasi model. Kandidat sel tiap
+stasiun dibatasi ke kotak daerah alirannya (`catchments` di config/rainfall.yaml):
+korelasi maksimum atas puluhan sel x lag bisa jatuh pada sel di hilir atau di DAS
+lain secara kebetulan.
 
 Pemakaian (dari src/, butuh parquet hourly TMA + hasil `python -m rainfall --survey`):
     python -m rainfall.analysis
@@ -23,7 +26,7 @@ from logging_setup import configure_logging
 from preprocessing.splitting import split_data
 from raw_preprocessing.config import default_output_path, station_columns
 
-from .config import RANKING_PATH, SURVEY_OUTPUT_PATH
+from .config import CATCHMENTS, RANKING_PATH, SURVEY_OUTPUT_PATH
 from .frames import parse_cell_column
 
 logger = logging.getLogger(__name__)
@@ -41,8 +44,21 @@ def lagged_correlation(rain, rise, max_lag=24, smooth_hours=3):
     return pd.Series({lag: smoothed.shift(lag).corr(rise) for lag in range(max_lag + 1)}, name="corr")
 
 
-def rank_cells(rain_df, level, max_lag=24, smooth_hours=3):
-    """Ranking sel untuk satu stasiun: lag terbaik dan korelasinya, terurut menurun."""
+def in_catchment(lat, lon, box):
+    """Pusat sel (lat, lon) di dalam kotak daerah aliran {lat_min, lat_max, lon_min, lon_max} (inklusif)."""
+    return box["lat_min"] <= lat <= box["lat_max"] and box["lon_min"] <= lon <= box["lon_max"]
+
+
+def rank_cells(rain_df, level, max_lag=24, smooth_hours=3, catchment=None):
+    """Ranking sel untuk satu stasiun: lag terbaik dan korelasinya, terurut menurun.
+
+    `catchment` (kotak daerah aliran stasiun, lihat in_catchment): hanya sel di dalamnya yang
+    diranking. None = semua sel."""
+    if catchment is not None:
+        inside = [c for c in rain_df.columns if in_catchment(*parse_cell_column(c), catchment)]
+        if not inside:
+            raise ValueError(f"Tidak ada sel hujan di dalam kotak catchment {catchment}.")
+        rain_df = rain_df[inside]
     rise = level_rise(level)
     rain_df, rise = rain_df.align(rise, join="inner", axis=0)
     rows = []
@@ -83,7 +99,10 @@ def main():
     stations = args.stations or station_columns(features.columns)
     results = []
     for station in stations:
-        ranking = rank_cells(rain, train[station], args.max_lag, args.smooth)
+        catchment = CATCHMENTS.get(station)
+        if catchment is None:
+            logger.warning("%s tidak punya kotak catchment di config/rainfall.yaml; semua sel diranking.", station)
+        ranking = rank_cells(rain, train[station], args.max_lag, args.smooth, catchment=catchment)
         ranking.insert(0, "station", station)
         results.append(ranking)
         print(f"\n{station}:")

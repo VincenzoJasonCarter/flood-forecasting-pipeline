@@ -15,7 +15,7 @@ TOP ?= 3
 # Load SIBANJIR_TOKEN (and anything else) from .env when it exists.
 ENV_FILE := $(if $(wildcard .env),--env-file ../.env,)
 
-.PHONY: help venv sync test raw-preprocess raw-preprocess-bq raw-preprocess-incremental rainfall rainfall-survey rainfall-bq rainfall-incremental rainfall-rank travel-time preprocess predict predict-bq dashboard dashboard-demo wilayah
+.PHONY: help venv sync test raw-preprocess raw-preprocess-bq raw-preprocess-incremental rainfall rainfall-survey rainfall-bq rainfall-incremental rainfall-rank travel-time data-checks preprocess predict predict-bq dashboard dashboard-demo wilayah
 
 help:
 	@echo Targets:
@@ -26,11 +26,12 @@ help:
 	@echo   raw-preprocess-bq  same, and write tables.station_features_GRANULARITY to BigQuery
 	@echo   raw-preprocess-incremental  re-crawl last days from max date in BigQuery, merge, rewrite table
 	@echo   rainfall           Open-Meteo hourly rain per grid cell to artifacts/rainfall_hourly.parquet
-	@echo   rainfall-survey    step 1: all cells, one wet season, to artifacts/rainfall_survey.parquet + tables.rainfall_survey_hourly
+	@echo   rainfall-survey    step 1: all cells, two wet seasons, to artifacts/rainfall_survey.parquet + tables.rainfall_survey_hourly
 	@echo   rainfall-rank      step 2: rank cells per station by lagged correlation, train period only
 	@echo   rainfall-bq        step 3: full history of the TOP=3 best cells per station to tables.rainfall_hourly
 	@echo   rainfall-incremental  re-fetch last days from max date in BigQuery, merge, rewrite table
 	@echo   travel-time        flood-wave lag Katulampa to Depok from hourly levels, to artifacts/travel_time_events.csv
+	@echo   data-checks        data-quality CSVs (yearly medians, big hourly rises, constant runs) to artifacts/data_checks/
 	@echo   preprocess         station_features_GRANULARITY to preprocessed_data/metadata/scalers_GRANULARITY
 	@echo   predict            run the forecast pipeline
 	@echo   predict-bq         same, and append the forecast to tables.forecast_output_GRANULARITY
@@ -80,6 +81,9 @@ rainfall-rank:
 
 travel-time:
 	cd src && uv run python -m rainfall.travel_time $(ARGS)
+
+data-checks:
+	cd src && uv run python -m preprocessing.checks $(ARGS)
 
 preprocess:
 	cd src && uv run python -m preprocessing $(ARGS)

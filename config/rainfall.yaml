@@ -34,13 +34,36 @@ fetch:
   hour_budget: 4500
 
 survey:
-  # Tahap 1 (`--survey`): semua sel, tapi hanya satu musim hujan di periode
-  # train -> cukup untuk ranking sel (`rainfall.analysis`) dengan kuota kecil.
+  # Tahap 1 (`--survey`): semua sel, tapi hanya sebagian periode train -> cukup
+  # untuk ranking sel (`rainfall.analysis`) dengan kuota kecil. Dua musim hujan
+  # (Nov 2022 - Apr 2023 dan Nov 2023 - Apr 2024, beserta kemarau di antaranya),
+  # supaya ranking tidak bergantung pada satu musim; seluruhnya sebelum akhir
+  # periode train (21 Feb 2025). Bobot kuota ~81 sel x 547 hari / 14 ~ 3.200,
+  # masih di bawah hour_budget.
   # Tahap 2: histori penuh hanya untuk sel terpilih (`--select-top N`).
-  start: "2023-11-01"
+  start: "2022-11-01"
   end: "2024-04-30"
   output: rainfall_survey          # artifacts/rainfall_survey.parquet (dibaca rainfall.analysis)
   table: rainfall_survey_hourly    # salinan mentahnya di BigQuery (--write-bq), terpisah dari rainfall_hourly
 
 tables:
   rainfall: rainfall_hourly # juga nama parquet lokal: artifacts/rainfall_hourly.parquet
+
+# Kotak daerah aliran per stasiun: hanya sel hujan yang pusatnya di dalam kotak
+# ini yang ikut diranking (`rainfall.analysis`). Sungai-sungai ini mengalir ke
+# utara, jadi daerah alirannya di selatan pos (lat_max ~ lintang pos). Kotak
+# PERKIRAAN dari letak pos (config/dashboard.yaml) dan alur sungai, belum dari
+# poligon DAS; ganti dengan batas DAS resmi kalau tersedia. Sel grid ECMWF ~9 km
+# (~0,07 derajat), jadi DAS kecil (Krukut, Cipinang, Sunter) hanya punya 2 sel
+# kandidat: fitur hujannya rata-rata 2 sel, bukan TOP=3.
+# Waduk Pluit adalah waduk yang dipompa: kotaknya area drainase kota di
+# sekitar dan selatan waduk (Jakarta Utara/Barat/Pusat), bukan hulu Bogor.
+catchments:
+  Bendung Katulampa:  {lat_min: -6.90, lat_max: -6.60, lon_min: 106.80, lon_max: 107.00}  # Ciliwung hulu (Puncak)
+  Pos Depok:          {lat_min: -6.90, lat_max: -6.37, lon_min: 106.78, lon_max: 107.00}  # Ciliwung s/d Depok
+  Pos Krukut Hulu:    {lat_min: -6.48, lat_max: -6.30, lon_min: 106.76, lon_max: 106.84}
+  Pos Pesanggrahan:   {lat_min: -6.60, lat_max: -6.35, lon_min: 106.70, lon_max: 106.80}
+  Pos Angke Hulu:     {lat_min: -6.60, lat_max: -6.22, lon_min: 106.62, lon_max: 106.76}
+  Pos Cipinang Hulu:  {lat_min: -6.46, lat_max: -6.33, lon_min: 106.85, lon_max: 106.92}
+  Pos Sunter Hulu:    {lat_min: -6.46, lat_max: -6.33, lon_min: 106.89, lon_max: 106.97}
+  Waduk Pluit:        {lat_min: -6.23, lat_max: -6.09, lon_min: 106.74, lon_max: 106.86}

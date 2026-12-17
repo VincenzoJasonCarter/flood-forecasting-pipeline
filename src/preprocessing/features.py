@@ -142,6 +142,23 @@ def rain_features(rain, cells_by_station, accum_hours, column_map, index):
     return pd.DataFrame(columns, index=index), cols_by_station
 
 
+def rain_missing_hours(rain, cells_by_station, splits):
+    """Jam tanpa data hujan per stasiun dan split, sebelum `rain_features` mengisinya dengan 0.
+
+    Satu jam dihitung kosong kalau tidak ada satu pun sel stasiun itu yang punya data (rata-rata
+    sel-selnya NaN, termasuk jam di luar rentang data hujan). `splits` = {nama: DatetimeIndex}.
+    Return {stasiun: {split: {"hours": int, "pct": float}}}."""
+    out = {}
+    for station, cells in cells_by_station.items():
+        catchment = rain[cells].mean(axis=1)
+        out[station] = {}
+        for name, index in splits.items():
+            n_missing = int(catchment.reindex(index).isna().sum())
+            out[station][name] = {"hours": n_missing,
+                                  "pct": round(100 * n_missing / len(index), 3) if len(index) else 0.0}
+    return out
+
+
 def fit_rain_scalers(features, cols):
     """MinMaxScaler per kolom hujan, di-fit pada log1p(mm): hujan sangat
     miring (kebanyakan 0, sedikit nilai ekstrem). Fit di periode train saja."""

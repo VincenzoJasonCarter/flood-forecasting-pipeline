@@ -12,11 +12,9 @@ def torch_window(df_scaled, lookback):
     return torch.tensor(window).unsqueeze(0)
 
 
-def prophet_frame(df_scaled, target_station, regressors):
-    """Satu baris (waktu terkini) dalam format Prophet: ds + regressors.
-
-    `y` diisi placeholder dari nilai target sendiri (tidak dipakai saat
-    predict), sesuai skema training Prophet-nya.
-    """
-    latest = df_scaled.iloc[[-1]][[target_station] + list(regressors)].copy()
-    return latest.reset_index().rename(columns={"datetime": "ds", target_station: "y"})
+def prophet_frame(df_scaled, regressors, forecast_time):
+    """Satu baris input Prophet model horizon h: regressor dari jam terkini (t) dan
+    ds = forecast_time (t + h), sama dengan make_prophet_df di notebook 01_Prophet."""
+    latest = df_scaled.iloc[[-1]][list(regressors)].reset_index(drop=True)
+    latest.insert(0, "ds", forecast_time)
+    return latest

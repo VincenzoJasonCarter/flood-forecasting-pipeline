@@ -175,3 +175,40 @@ def test_load_direct_weights_still_supported(fake_bq):
 
     assert sorted(models["B"]) == [1, 3]
     assert models["B"][1](torch.randn(2, 12, 3)).shape == (2,)
+
+
+@pytest.mark.parametrize("architecture,hparams", [
+    ("lstm", {"hidden_size": 64, "num_layers": 1, "dropout": 0.1, "lr": 3e-4, "batch_size": 128}),
+    ("gru", {"hidden_size": 256, "num_layers": 2, "dropout": 0.3}),
+    ("tft", {"hidden_size": 32, "n_heads": 1, "dropout": 0.1, "lstm_layers": 2, "lr": 1e-3}),
+])
+def test_load_weights_trained_with_tuned_hparams(fake_bq, architecture, hparams):
+    import json
+    from prediction.architectures import build_model
+    torch.manual_seed(0)
+    tuned = build_model(architecture, 4, n_outputs=len(HORIZONS) * N_Q, hparams=hparams).eval()
+    fake_bq["rows"] = pd.DataFrame({"station": ["A"], "horizon": pd.array([None], dtype="Int64"),
+                                    "weights": [_blob(tuned)], "hparams": [json.dumps(hparams)]})
+
+    models = best_model.load_torch_models(client=None, model_name=architecture)
+
+    x = torch.randn(2, 12, 4)
+    with torch.no_grad():
+        assert torch.allclose(models["A"][HORIZONS[0]](x), tuned(x)[:, :N_Q])
+
+
+def test_build_model_defaults_match_the_untuned_architectures():
+    from prediction.architectures import DEFAULT_HPARAMS, build_model
+    for architecture, build in TORCH_ARCHITECTURES.items():
+        a, b = build(4, n_outputs=3), build_model(architecture, 4, n_outputs=3, hparams=None)
+        assert [p.shape for p in a.parameters()] == [p.shape for p in b.parameters()]
+    assert DEFAULT_HPARAMS["lstm"] == {"hidden_size": 128, "num_layers": 2, "dropout": 0.2}
+    assert DEFAULT_HPARAMS["tft"] == {"hidden_size": 64, "n_heads": 4, "dropout": 0.2, "lstm_layers": 1}
+
+
+def test_null_hparams_column_falls_back_to_defaults(fake_bq):
+    mimo = TORCH_ARCHITECTURES["gru"](4, n_outputs=len(HORIZONS) * N_Q)
+    fake_bq["rows"] = pd.DataFrame({"station": ["A"], "horizon": pd.array([None], dtype="Int64"),
+                                    "weights": [_blob(mimo)], "hparams": [None]})
+    models = best_model.load_torch_models(client=None, model_name="gru")
+    assert sorted(models["A"]) == sorted(HORIZONS)

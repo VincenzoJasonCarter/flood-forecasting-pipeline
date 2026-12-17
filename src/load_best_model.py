@@ -28,13 +28,10 @@ def main():
 
     models, model_name = load_best_model(station=args.station, horizon=args.horizon)
 
-    if model_name == "prophet":
-        print(f"Loaded {len(models)} model Prophet: {sorted(models.keys())}")
-    else:
-        n_models = sum(len(h) for h in models.values())
-        print(f"Loaded {n_models} model '{model_name}' ({len(models)} stasiun):")
-        for st, horizons in models.items():
-            print(f"  {st}: horizons={sorted(horizons.keys())}")
+    n_models = sum(len(h) for h in models.values())
+    print(f"Loaded {n_models} model '{model_name}' ({len(models)} stasiun):")
+    for st, horizons in models.items():
+        print(f"  {st}: horizons={sorted(horizons.keys())}")
 
 
 if __name__ == "__main__":

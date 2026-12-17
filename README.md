@@ -17,16 +17,28 @@ packaged as the `src/` pipeline. How the candidates compared is summarised in
 ```
 .
 ├── main.py                  # production entrypoint (runs the forecast pipeline)
+├── Makefile                 # every command below (make help)
 ├── pyproject.toml / uv.lock # dependencies
+├── .env.example             # template for .env (API token, optional project/dataset overrides)
+├── Dockerfile               # image of the hourly Cloud Run job
 ├── config/
 │   ├── raw_preprocessing.yaml # API endpoint + BigQuery table names used by src/raw_preprocessing
-│   ├── rainfall.yaml        # Open-Meteo model, grid bounding box + table name used by src/rainfall
+│   ├── rainfall.yaml        # Open-Meteo model, grid box, survey period, per-station catchment boxes
 │   ├── preprocessing.yaml   # BigQuery project/dataset/table names used by src/preprocessing
-│   └── prediction.yaml      # BigQuery project/dataset/table names + lookback/horizons used by src/prediction
-├── queries/                 # every BigQuery SQL statement, as .sql files (common/, prediction/)
+│   ├── prediction.yaml      # BigQuery project/dataset/table names + lookback/horizons used by src/prediction
+│   └── dashboard.yaml       # dashboard: stations, Siaga thresholds, report settings
+├── queries/                 # every BigQuery SQL statement, as .sql files (common/, prediction/, dashboard/)
+├── notebooks_training/      # Colab notebooks, each standalone
+│   ├── 00_Preprocessing     # how preprocessing runs (make preprocess) and checks on its tables
+│   ├── 01_Prophet … 04_TFT  # train one candidate (+ ablation variants via flags), write weights/metrics/XAI
+│   ├── 05_Model_Selection   # pick the best model -> model_selection_hourly
+│   ├── 06_Training_Report   # test-set report, ablations, Siaga scores, run log, XAI ranking
+│   └── 07_Tuning            # random-search tuning of LSTM/GRU/TFT -> tuning_best_hourly
+├── deploy/                  # Cloud Run job + dashboard setup scripts and Dockerfiles
 ├── docs/
 │   ├── architecture.md      # module-level call flow, pure vs. I/O boundaries
 │   └── images/              # figures embedded in this README (exported from notebook 06)
+├── artifacts/               # local outputs, gitignored (parquets, rain ranking, data checks, CSVs)
 ├── tests/                   # unit tests for pure logic (no BigQuery access)
 └── src/
     ├── settings.py          # loads a module's YAML from config/ (+ GCP_PROJECT/BQ_DATASET/BQ_LOCATION overrides)
@@ -35,7 +47,7 @@ packaged as the `src/` pipeline. How the candidates compared is summarised in
     ├── logging_setup.py     # logging config for the CLIs (JSON with severity on Cloud Run)
     ├── raw_preprocessing/   # API crawl -> station_features_{hourly,daily} (water level + calendar features)
     ├── rainfall/            # Open-Meteo -> rainfall_hourly (rain per grid cell) + per-station cell ranking
-    ├── preprocessing/       # one-time setup: station_features -> train/val/test, scalers, metadata
+    ├── preprocessing/       # station_features -> train/val/test, scalers, metadata; data-quality checks
     ├── prediction/          # forecast pipeline: best model + latest data -> forecast (cm)
     ├── dashboard/           # Dash app: latest forecast_output + recent water levels (make dashboard)
     ├── load_best_model.py   # CLI: inspect/load the current best model's weights
@@ -238,6 +250,16 @@ make travel-time                         # Katulampa -> Depok, artifacts/travel_
 make travel-time ARGS="--threshold 150"  # only events above Siaga 2
 ```
 
+Data-quality checks for the data chapter (investigation only, nothing is
+changed): median level per year per station (to spot level shifts), hourly
+rises of 150 cm or more with ±6 h of context (real fronts vs sensor spikes),
+and the longest runs of one constant value (stuck sensors). Measured hours only.
+
+```
+make data-checks                                  # CSVs in artifacts/data_checks/
+make data-checks ARGS="--rise-cm 100 --context 12"
+```
+
 Inspect which model is currently "best" and load its weights without running
 a forecast (useful for debugging):
 
@@ -273,9 +295,11 @@ features as a noisy proxy.
 The free API quota is weighted (locations × 2-week blocks; 600/min,
 5,000/h, 10,000/day), so requests are throttled automatically, and the full
 history of all ~81 cells (~12k) wouldn't fit in a day. Hence three steps:
-survey every cell over one wet season inside the train period, rank cells
-per station by lagged correlation between rain and water-level rise (train
-period only, writes `artifacts/rainfall_cell_ranking.csv`), then fetch the
+survey every cell over two wet seasons inside the train period (Nov 2022 –
+Apr 2024), rank cells per station by lagged correlation between rain and
+water-level rise (train period only, candidates limited to the station's
+catchment box in `config/rainfall.yaml`, writes
+`artifacts/rainfall_cell_ranking.csv`), then fetch the
 full history only for the top `TOP` cells per station (~15 min in total). If
 the quota still runs out, or on Ctrl+C, completed chunks are saved —
 continue with `rainfall-incremental`.
@@ -290,7 +314,9 @@ make rainfall-incremental    # routine: re-fetch last days, merge, rewrite table
 Then preprocess that table for modelling. `granularity` in
 `config/preprocessing.yaml` picks which table set is read and written
 (`station_features_<g>` -> `preprocessed_data_<g>`,
-`preprocessing_metadata_<g>`, `preprocessing_scalers_<g>`):
+`preprocessing_metadata_<g>`, `preprocessing_scalers_<g>`). Hours without rain
+data are filled with 0; their count per station and split is logged and stored
+as `rain_missing_hours_by_station` in the metadata:
 
 ```
 make preprocess                                   # uses granularity from config
@@ -468,7 +494,10 @@ To refresh after retraining, re-run notebook 06 and re-export its figures to
 3. Training (notebooks 01–04, Colab) fits Prophet/LSTM/GRU/TFT per station on
    that data — every station + calendar, plus the target station's ΔTMA and
    rain features. Validation/test metrics use measured targets only.
-   LSTM, GRU and TFT each train one multi-horizon (MIMO) model per station
+   Prophet trains one model per station × horizon (24 in all): regressors
+   (the other stations + the target's rain) at hour t, the target at t+h,
+   `ds` = t+h, yearly + daily seasonality; weights are stored with the
+   horizon filled. LSTM, GRU and TFT each train one multi-horizon (MIMO) model per station
    that predicts every horizon at once, stored with `horizon = NULL`. They
    are trained with pinball (quantile) loss on the quantiles in
    `config/prediction.yaml` (0.1/0.5/0.9): the median is the point forecast
@@ -481,7 +510,26 @@ To refresh after retraining, re-run notebook 06 and re-export its figures to
    `{model}_weights_<g>` plus
    validation/test metrics; `USE_RAINFALL = False` trains the no-rain
    ablation as `{model}_norain`, `USE_CALENDAR_EXTRA = False` (02–04) the
-   ablation without day of week/weekend/holiday as `{model}_nocal`. Notebook 05 writes the winner to
+   ablation without day of week/weekend/holiday as `{model}_nocal`. `USE_OTHER_STATIONS = False` (02–04) trains
+   on the target station alone (its level, its ΔTMA, calendar, its rain) as
+   `{model}_single`, and `USE_DELTA = False` without the ΔTMA columns as
+   `{model}_nodelta`. `USE_EVENT_WEIGHT = False` trains with the plain
+   pinball loss (event weight 1) as `{model}_w1`; one architecture is enough.
+   The XAI section of each notebook writes per-feature and per-group importance
+   (PFI, IG, VSN and attention for TFT, Prophet's additive decomposition) to
+   `{model}_xai_hourly`; groups follow research question 4 (target level,
+   other levels, rain, calendar).
+   Notebook 07 (`07_Tuning`, run before retraining 02–04) is a random search
+   with the same budget per architecture (12 sampled configs + the untuned
+   one, seed 42, all stations by default) on the weighted validation pinball
+   loss; it resumes after a Colab disconnect from `tuning_runs_hourly` and
+   writes the winner per architecture to `tuning_best_hourly`. Notebooks
+   02–04 read it (`USE_TUNED_HPARAMS = True`, falling back to the old values)
+   and store the config in the weights table's `hparams` column, which
+   serving uses to build the model. Deploy the job image with this serving
+   code before uploading weights trained with a non-default config: an older
+   image builds the default sizes and the hourly forecast fails.
+   Notebook 05 writes the winner to
    `model_selection_<g>`; notebook 06 reports the comparison (see
    [Training results](#training-results)).
 4. `prediction` reads `model_selection` to pick the winning model, loads its

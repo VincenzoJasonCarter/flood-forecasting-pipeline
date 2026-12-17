@@ -22,7 +22,7 @@ from .best_model import load_best_model
 from .client import authenticate, get_client
 from .config import HORIZONS, LOOKBACK
 from .data import load_recent_scaled
-from .features import feature_cols_for, split_model_name
+from .features import parse_model_name, variant_feature_cols
 from .inference import TORCH_MODEL_NAMES, forecast_prophet, forecast_torch
 from .scalers import inverse_transform
 from .storage import save_forecast
@@ -37,18 +37,21 @@ def forecast_latest(station=None, horizons=None, client=None, write_bq=False):
     horizons = horizons or HORIZONS
 
     models, model_name = load_best_model(client=client, station=station)
-    architecture, use_rain, use_calendar_extra = split_model_name(model_name)
-    df_scaled, metadata, scalers = load_recent_scaled(client, lookback=LOOKBACK, use_rain=use_rain)
+    variant = parse_model_name(model_name)
+    architecture = variant.architecture
+    df_scaled, metadata, scalers = load_recent_scaled(client, lookback=LOOKBACK, use_rain=variant.use_rain)
 
     generated_at = pd.Timestamp.now(tz="UTC").tz_localize(None)
     rows = []
 
     if architecture == "prophet":
-        for target, model in models.items():
-            # Regressor yang dipakai saat training (stasiun lain + hujan DAS target).
-            regressors = list(model.extra_regressors)
-            for h in horizons:
-                as_of, forecast_time, pred_scaled = forecast_prophet(model, df_scaled, target, regressors, h)
+        for target, by_horizon in models.items():
+            for h, model in by_horizon.items():
+                if h not in horizons:
+                    continue
+                # Regressor yang dipakai saat training (stasiun lain + hujan DAS target).
+                regressors = list(model.extra_regressors)
+                as_of, forecast_time, pred_scaled = forecast_prophet(model, df_scaled, regressors, h)
                 rows.append({
                     "model": model_name, "station": target, "horizon": h,
                     "as_of": as_of, "forecast_time": forecast_time,
@@ -58,7 +61,7 @@ def forecast_latest(station=None, horizons=None, client=None, write_bq=False):
                 })
     elif architecture in TORCH_MODEL_NAMES:
         for target, by_horizon in models.items():
-            cols = feature_cols_for(metadata, target, use_rain, use_calendar_extra)
+            cols = variant_feature_cols(metadata, target, variant)
             for h, model in by_horizon.items():
                 if h not in horizons:
                     continue

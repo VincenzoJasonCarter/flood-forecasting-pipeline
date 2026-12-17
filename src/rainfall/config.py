@@ -42,3 +42,6 @@ SURVEY_END = str(_survey["end"])
 SURVEY_OUTPUT_PATH = _artifacts / f"{_survey['output']}.parquet"
 SURVEY_TABLE = f"{PROJECT_ID}.{DATASET}.{_survey['table']}"
 RANKING_PATH = _artifacts / "rainfall_cell_ranking.csv"
+
+# {stasiun: {lat_min, lat_max, lon_min, lon_max}}: kandidat sel hujan per stasiun (rainfall.analysis).
+CATCHMENTS = _config.get("catchments", {})

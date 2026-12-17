@@ -8,7 +8,7 @@ from .bigquery_io import authenticate, get_client, load_rainfall_cells, load_sta
 from .config import (DELTA_ENABLED, DELTA_HOURS, DELTA_UPSTREAM, GRANULARITIES, GRANULARITY, OBSERVED_SUFFIX,
                      RAIN_ACCUM_HOURS, RAIN_ENABLED, RAIN_RANKING_PATH, RAIN_TABLE, RAIN_TOP_CELLS, table_id)
 from .features import (CALENDAR_FEATURE_COLS, apply_rain_scalers, delta_features, delta_sources, encode_calendar,
-                       fit_rain_scalers, rain_features, top_cells_by_station)
+                       fit_rain_scalers, rain_features, rain_missing_hours, top_cells_by_station)
 from .imputation import compute_hourly_medians, fill_nan_hourly_median
 from .metadata import build_metadata
 from .scaling import apply_scalers, fit_scalers, to_bq_column
@@ -107,7 +107,7 @@ def run(granularity=GRANULARITY):
         for station, cols in delta_cols.items():
             logger.info("  ΔTMA %s: %s", station, cols)
 
-    rain_cells, rain_cols = {}, {}
+    rain_cells, rain_cols, rain_missing = {}, {}, {}
     if RAIN_ENABLED and granularity != "hourly":
         logger.info("Fitur hujan hanya untuk granularity hourly; dilewati.")
     elif RAIN_ENABLED:
@@ -115,6 +115,12 @@ def run(granularity=GRANULARITY):
         all_cells = sorted({c for cells in rain_cells.values() for c in cells})
         rain = load_rainfall_cells(client, RAIN_TABLE, all_cells)
         logger.info("Hujan: %d sel dari %s | %s → %s", len(all_cells), RAIN_TABLE, rain.index[0], rain.index[-1])
+        # Jam tanpa data hujan (diisi 0 oleh rain_features): dicatat per split untuk laporan.
+        rain_missing = rain_missing_hours(rain, rain_cells, {"train": df_train.index, "val": df_val.index,
+                                                             "test": df_test.index})
+        for station, by_split in rain_missing.items():
+            logger.info("  jam hujan kosong (diisi 0) %s: %s", station,
+                        ", ".join(f"{k} {v['hours']:,} ({v['pct']:.2f}%)" for k, v in by_split.items()))
         # Dihitung di seluruh histori sekaligus, supaya jendela akumulasi di
         # awal val/test tetap memakai jam-jam terakhir periode sebelumnya.
         features, rain_cols = rain_features(rain, rain_cells, RAIN_ACCUM_HOURS, column_map, df_fe.index)
@@ -135,7 +141,7 @@ def run(granularity=GRANULARITY):
                               calendar_feature_cols=CALENDAR_FEATURE_COLS,
                               delta_hours=DELTA_HOURS if delta_cols else (),
                               delta_sources_by_station=delta_src, delta_cols_by_station=delta_cols,
-                              observed_cols=observed_bq)
+                              observed_cols=observed_bq, rain_missing_hours_by_station=rain_missing)
     save_metadata(client, metadata, saved_at, table_id("metadata", granularity))
     save_scalers(client, scalers, saved_at, table_id("scalers", granularity))
 
