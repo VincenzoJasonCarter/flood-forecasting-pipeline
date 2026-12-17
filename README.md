@@ -273,9 +273,11 @@ features as a noisy proxy.
 The free API quota is weighted (locations × 2-week blocks; 600/min,
 5,000/h, 10,000/day), so requests are throttled automatically, and the full
 history of all ~81 cells (~12k) wouldn't fit in a day. Hence three steps:
-survey every cell over one wet season inside the train period, rank cells
-per station by lagged correlation between rain and water-level rise (train
-period only, writes `artifacts/rainfall_cell_ranking.csv`), then fetch the
+survey every cell over two wet seasons inside the train period (Nov 2022 –
+Apr 2024), rank cells per station by lagged correlation between rain and
+water-level rise (train period only, candidates limited to the station's
+catchment box in `config/rainfall.yaml`, writes
+`artifacts/rainfall_cell_ranking.csv`), then fetch the
 full history only for the top `TOP` cells per station (~15 min in total). If
 the quota still runs out, or on Ctrl+C, completed chunks are saved —
 continue with `rainfall-incremental`.
