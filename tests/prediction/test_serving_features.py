@@ -86,3 +86,10 @@ def test_single_variant_keeps_only_target_level_its_delta_calendar_and_rain():
     assert variant_feature_cols(VARIANT_META, "A", parse_model_name("lstm_single_norain")) == \
         ["A", "hour_sin", "dow_sin", "is_holiday", "dtma_A_1h"]
 
+
+
+def test_nodelta_variant_drops_every_delta_column():
+    assert parse_model_name("gru_nodelta_single") == ModelVariant("gru", use_other_stations=False, use_delta=False)
+    assert feature_cols_for(VARIANT_META, "B", use_delta=False) == ["A", "B", "hour_sin", "dow_sin", "is_holiday"]
+    assert variant_feature_cols(VARIANT_META, "A", parse_model_name("lstm_nodelta")) == \
+        ["A", "B", "hour_sin", "dow_sin", "is_holiday", "rain_A_1h"]

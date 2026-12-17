@@ -490,7 +490,8 @@ To refresh after retraining, re-run notebook 06 and re-export its figures to
    ablation as `{model}_norain`, `USE_CALENDAR_EXTRA = False` (02–04) the
    ablation without day of week/weekend/holiday as `{model}_nocal`. `USE_OTHER_STATIONS = False` (02–04) trains
    on the target station alone (its level, its ΔTMA, calendar, its rain) as
-   `{model}_single`. Notebook 05 writes the winner to
+   `{model}_single`, and `USE_DELTA = False` without the ΔTMA columns as
+   `{model}_nodelta`. Notebook 05 writes the winner to
    `model_selection_<g>`; notebook 06 reports the comparison (see
    [Training results](#training-results)).
 4. `prediction` reads `model_selection` to pick the winning model, loads its
