@@ -238,6 +238,16 @@ make travel-time                         # Katulampa -> Depok, artifacts/travel_
 make travel-time ARGS="--threshold 150"  # only events above Siaga 2
 ```
 
+Data-quality checks for the data chapter (investigation only, nothing is
+changed): median level per year per station (to spot level shifts), hourly
+rises of 150 cm or more with ±6 h of context (real fronts vs sensor spikes),
+and the longest runs of one constant value (stuck sensors). Measured hours only.
+
+```
+make data-checks                                  # CSVs in artifacts/data_checks/
+make data-checks ARGS="--rise-cm 100 --context 12"
+```
+
 Inspect which model is currently "best" and load its weights without running
 a forecast (useful for debugging):
 
