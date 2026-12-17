@@ -17,16 +17,28 @@ packaged as the `src/` pipeline. How the candidates compared is summarised in
 ```
 .
 ├── main.py                  # production entrypoint (runs the forecast pipeline)
+├── Makefile                 # every command below (make help)
 ├── pyproject.toml / uv.lock # dependencies
+├── .env.example             # template for .env (API token, optional project/dataset overrides)
+├── Dockerfile               # image of the hourly Cloud Run job
 ├── config/
 │   ├── raw_preprocessing.yaml # API endpoint + BigQuery table names used by src/raw_preprocessing
-│   ├── rainfall.yaml        # Open-Meteo model, grid bounding box + table name used by src/rainfall
+│   ├── rainfall.yaml        # Open-Meteo model, grid box, survey period, per-station catchment boxes
 │   ├── preprocessing.yaml   # BigQuery project/dataset/table names used by src/preprocessing
-│   └── prediction.yaml      # BigQuery project/dataset/table names + lookback/horizons used by src/prediction
-├── queries/                 # every BigQuery SQL statement, as .sql files (common/, prediction/)
+│   ├── prediction.yaml      # BigQuery project/dataset/table names + lookback/horizons used by src/prediction
+│   └── dashboard.yaml       # dashboard: stations, Siaga thresholds, report settings
+├── queries/                 # every BigQuery SQL statement, as .sql files (common/, prediction/, dashboard/)
+├── notebooks_training/      # Colab notebooks, each standalone
+│   ├── 00_Preprocessing     # how preprocessing runs (make preprocess) and checks on its tables
+│   ├── 01_Prophet … 04_TFT  # train one candidate (+ ablation variants via flags), write weights/metrics/XAI
+│   ├── 05_Model_Selection   # pick the best model -> model_selection_hourly
+│   ├── 06_Training_Report   # test-set report, ablations, Siaga scores, run log, XAI ranking
+│   └── 07_Tuning            # random-search tuning of LSTM/GRU/TFT -> tuning_best_hourly
+├── deploy/                  # Cloud Run job + dashboard setup scripts and Dockerfiles
 ├── docs/
 │   ├── architecture.md      # module-level call flow, pure vs. I/O boundaries
 │   └── images/              # figures embedded in this README (exported from notebook 06)
+├── artifacts/               # local outputs, gitignored (parquets, rain ranking, data checks, CSVs)
 ├── tests/                   # unit tests for pure logic (no BigQuery access)
 └── src/
     ├── settings.py          # loads a module's YAML from config/ (+ GCP_PROJECT/BQ_DATASET/BQ_LOCATION overrides)
@@ -35,7 +47,7 @@ packaged as the `src/` pipeline. How the candidates compared is summarised in
     ├── logging_setup.py     # logging config for the CLIs (JSON with severity on Cloud Run)
     ├── raw_preprocessing/   # API crawl -> station_features_{hourly,daily} (water level + calendar features)
     ├── rainfall/            # Open-Meteo -> rainfall_hourly (rain per grid cell) + per-station cell ranking
-    ├── preprocessing/       # one-time setup: station_features -> train/val/test, scalers, metadata
+    ├── preprocessing/       # station_features -> train/val/test, scalers, metadata; data-quality checks
     ├── prediction/          # forecast pipeline: best model + latest data -> forecast (cm)
     ├── dashboard/           # Dash app: latest forecast_output + recent water levels (make dashboard)
     ├── load_best_model.py   # CLI: inspect/load the current best model's weights
